@@ -10,6 +10,7 @@ from app.database import get_db
 router = APIRouter()
 
 
+@router.get("")
 @router.get("/")
 async def list_notifications(
     current_user=Depends(get_current_active_user),
@@ -40,13 +41,9 @@ async def mark_read(
     db: AsyncSession = Depends(get_db),
 ) -> Any:
     from app.models.notification import Notification
-    try:
-        uid = uuid.UUID(notif_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Notification not found")
     result = await db.execute(
         select(Notification).where(
-            Notification.id == uid, Notification.user_id == str(current_user.id)
+            Notification.id == notif_id, Notification.user_id == str(current_user.id)
         )
     )
     notif = result.scalar_one_or_none()

@@ -287,11 +287,6 @@ async def update_resume(
     from app.models.resume import Resume
     from app.models.extracted_resume_data import ExtractedResumeData
 
-    try:
-        rid = uuid.UUID(resume_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Resume not found")
-
     result = await db.execute(
         select(Resume).where(Resume.id == resume_id, Resume.user_id == str(current_user.id))
     )
@@ -322,11 +317,6 @@ async def delete_resume(
     """Delete a resume (file + DB record). Ownership verified."""
     from app.models.resume import Resume
     from app.models.extracted_resume_data import ExtractedResumeData
-
-    try:
-        rid = uuid.UUID(resume_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Resume not found")
 
     result = await db.execute(
         select(Resume).where(Resume.id == resume_id, Resume.user_id == str(current_user.id))
@@ -375,11 +365,6 @@ async def set_default_resume(
     """Mark a resume as the user's default resume."""
     from app.models.resume import Resume
     from app.models.extracted_resume_data import ExtractedResumeData
-
-    try:
-        rid = uuid.UUID(resume_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Resume not found")
 
     # Clear existing default
     all_result = await db.execute(

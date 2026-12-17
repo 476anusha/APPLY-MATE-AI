@@ -7,14 +7,14 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_active_user
+from app.api.deps import _get_or_restore_ephemeral_user, get_current_active_user
 from app.core.config import settings
 from app.core.security import (
     create_access_token,
     create_refresh_token,
     get_password_hash,
     verify_password,
-    verify_token,
+    verify_token_payload,
 )
 from app.database import get_db
 
@@ -60,10 +60,15 @@ class MessageResponse(BaseModel):
 
 # ── Helpers ─────────────────────────────────────────────────────────────────
 
-def _make_tokens(user_id: str) -> TokenResponse:
+def _make_tokens(user_id: str, email: Optional[str] = None, full_name: Optional[str] = None) -> TokenResponse:
+    claims = {}
+    if email:
+        claims["email"] = email
+    if full_name:
+        claims["full_name"] = full_name
     return TokenResponse(
-        access_token=create_access_token(subject=str(user_id)),
-        refresh_token=create_refresh_token(subject=str(user_id)),
+        access_token=create_access_token(subject=str(user_id), extra_claims=claims or None),
+        refresh_token=create_refresh_token(subject=str(user_id), extra_claims=claims or None),
         expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
     )
 
@@ -99,7 +104,7 @@ async def register(req: RegisterRequest, db: AsyncSession = Depends(get_db)) -> 
     db.add(profile)
     await db.commit()
 
-    return _make_tokens(str(user_id))
+    return _make_tokens(str(user_id), email=user.email, full_name=user.full_name)
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -114,24 +119,27 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)) -> Any:
     if not user.is_active:
         raise HTTPException(status_code=400, detail="Account is inactive")
 
-    return _make_tokens(str(user.id))
+    return _make_tokens(str(user.id), email=user.email, full_name=user.full_name)
 
 
 @router.post("/refresh", response_model=TokenResponse)
 async def refresh_token(req: RefreshRequest, db: AsyncSession = Depends(get_db)) -> Any:
     """Get a new access token using a valid refresh token."""
-    from app.models.user import User
-
-    user_id = verify_token(req.refresh_token, expected_type="refresh")
-    if not user_id:
+    payload = verify_token_payload(req.refresh_token, expected_type="refresh")
+    if not payload:
         raise HTTPException(status_code=401, detail="Invalid or expired refresh token")
 
-    result = await db.execute(select(User).where(User.id == user_id))
-    user = result.scalar_one_or_none()
+    user = await _get_or_restore_ephemeral_user(db, payload)
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="User not found or inactive")
 
-    return _make_tokens(str(user.id))
+    return _make_tokens(str(user.id), email=user.email, full_name=user.full_name)
+
+
+@router.post("/logout", response_model=MessageResponse)
+async def logout() -> Any:
+    """Stateless JWT logout acknowledgement."""
+    return MessageResponse(message="Logged out successfully")
 
 
 @router.get("/me")

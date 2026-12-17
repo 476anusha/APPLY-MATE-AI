@@ -70,16 +70,21 @@ def create_refresh_token(
     return encoded_jwt
 
 
-def verify_token(token: str, expected_type: str = "access") -> Optional[str]:
-    """Verify JWT token and return subject (user_id/email) if valid."""
+def verify_token_payload(token: str, expected_type: str = "access") -> Optional[dict[str, Any]]:
+    """Verify JWT token and return full decoded payload if valid."""
     try:
         payload = jwt.decode(
             token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM]
         )
         token_type = payload.get("type")
-        if token_type != expected_type:
+        if token_type != expected_type or not payload.get("sub"):
             return None
-        sub: str = payload.get("sub")
-        return sub
+        return payload
     except JWTError:
         return None
+
+
+def verify_token(token: str, expected_type: str = "access") -> Optional[str]:
+    """Verify JWT token and return subject (user_id/email) if valid."""
+    payload = verify_token_payload(token, expected_type=expected_type)
+    return str(payload["sub"]) if payload else None

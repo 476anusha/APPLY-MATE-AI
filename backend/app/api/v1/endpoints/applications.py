@@ -134,6 +134,7 @@ async def get_application(
 
 
 @router.put("/{app_id}")
+@router.patch("/{app_id}")
 async def update_application(
     app_id: str,
     req: UpdateApplicationRequest,

@@ -138,6 +138,7 @@ DEMO_JOBS = [
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
+@router.get("")
 @router.get("/")
 async def search_jobs(
     q: Optional[str] = Query(None, description="Search query"),
@@ -202,6 +203,10 @@ class MatchRequest(BaseModel):
     resume_id: Optional[str] = None
 
 
+class MatchPathRequest(BaseModel):
+    resume_id: Optional[str] = None
+
+
 @router.post("/match")
 async def match_job(
     req: MatchRequest,
@@ -228,3 +233,15 @@ async def match_job(
         "recommendations": ["Build a project using the missing technologies", "Add relevant certifications to your profile"],
         "is_demo": True,
     }
+
+
+@router.post("/{job_id}/match")
+async def match_job_by_path(
+    job_id: str,
+    req: Optional[MatchPathRequest] = None,
+    current_user=Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """Path-param alias for job matching (`POST /jobs/{job_id}/match`)."""
+    body = MatchRequest(job_id=job_id, resume_id=req.resume_id if req else None)
+    return await match_job(body, current_user, db)

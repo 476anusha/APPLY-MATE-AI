@@ -104,26 +104,52 @@ async def save_job(
     current_user: Any = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ) -> Any:
-    """Save a job for future reference. Prevents duplicate saves."""
+    """Save a job for future reference. Supports both DB jobs and demo jobs."""
+    from datetime import datetime, timezone
+    from app.api.v1.endpoints.jobs import DEMO_JOBS
     from app.models.saved_job import SavedJob
     from app.models.job import Job
 
-    try:
-        job_uuid = uuid.UUID(req.job_id)
-    except ValueError:
-        raise HTTPException(status_code=422, detail="Invalid job_id format")
+    job_id = str(req.job_id)
 
-    # Verify job exists
-    job_result = await db.execute(select(Job).where(Job.id == job_uuid))
+    # Verify job exists in DB, or materialize from DEMO_JOBS
+    job_result = await db.execute(select(Job).where(Job.id == job_id))
     job = job_result.scalar_one_or_none()
     if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
+        demo = next((j for j in DEMO_JOBS if j["id"] == job_id), None)
+        if not demo:
+            raise HTTPException(status_code=404, detail="Job not found")
+        posted_str = str(demo.get("posted_at") or "2026-11-01T00:00:00Z").replace("Z", "+00:00")
+        job = Job(
+            id=demo["id"],
+            external_id=demo.get("external_id", demo["id"]),
+            provider=demo.get("provider", "demo"),
+            title=demo["title"],
+            company=demo["company"],
+            company_logo_url=demo.get("company_logo_url"),
+            location=demo["location"],
+            is_remote=demo.get("is_remote", False),
+            work_type=demo.get("work_type", "remote"),
+            employment_type=demo.get("employment_type", "full-time"),
+            experience_level=demo.get("experience_level", "entry"),
+            salary_min=demo.get("salary_min"),
+            salary_max=demo.get("salary_max"),
+            salary_currency=demo.get("salary_currency", "INR"),
+            description=demo.get("description", ""),
+            preferred_skills=demo.get("preferred_skills", []),
+            required_skills=demo.get("required_skills", []),
+            application_url=demo.get("application_url", "https://example.com"),
+            posted_at=datetime.fromisoformat(posted_str),
+            is_active=True,
+        )
+        db.add(job)
+        await db.flush()
 
     # Check for duplicate
     existing = await db.execute(
         select(SavedJob).where(
             SavedJob.user_id == str(current_user.id),
-            SavedJob.job_id == job_uuid,
+            SavedJob.job_id == job_id,
         )
     )
     if existing.scalar_one_or_none():
@@ -135,7 +161,7 @@ async def save_job(
     saved = SavedJob(
         id=str(uuid.uuid4()),
         user_id=str(current_user.id),
-        job_id=job_uuid,
+        job_id=job_id,
         notes=req.notes,
         category=req.category,
     )
@@ -155,13 +181,8 @@ async def delete_saved_job(
     """Remove a job from saved list (ownership checked)."""
     from app.models.saved_job import SavedJob
 
-    try:
-        sid = uuid.UUID(saved_job_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Saved job not found")
-
     result = await db.execute(
-        select(SavedJob).where(SavedJob.id == sid, SavedJob.user_id == str(current_user.id))
+        select(SavedJob).where(SavedJob.id == saved_job_id, SavedJob.user_id == str(current_user.id))
     )
     saved = result.scalar_one_or_none()
     if not saved:
@@ -183,13 +204,8 @@ async def move_to_tracker(
     from app.models.job import Job
     from app.models.application import Application
 
-    try:
-        sid = uuid.UUID(saved_job_id)
-    except ValueError:
-        raise HTTPException(status_code=404, detail="Saved job not found")
-
     result = await db.execute(
-        select(SavedJob).where(SavedJob.id == sid, SavedJob.user_id == str(current_user.id))
+        select(SavedJob).where(SavedJob.id == saved_job_id, SavedJob.user_id == str(current_user.id))
     )
     saved = result.scalar_one_or_none()
     if not saved:
