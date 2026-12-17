@@ -1,4 +1,5 @@
 """Main FastAPI application entrypoint for ApplyMate AI."""
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -30,23 +31,29 @@ app = FastAPI(
 
 # Configure CORS middleware
 origins = [
-    settings.FRONTEND_URL,
-    "http://localhost:5173",
-    "http://localhost:3000",
-    "http://127.0.0.1:5173",
-    "http://127.0.0.1:3000",
+    origin for origin in [
+        settings.FRONTEND_URL,
+        "http://localhost:5173",
+        "http://localhost:3000",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:3000",
+    ] if origin
 ]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
+    allow_origin_regex=r"https://.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Serve uploaded resume files at /uploads/<filename>
-UPLOAD_DIR = Path(__file__).resolve().parents[2] / "uploads"
+# Serve uploaded resume files at /uploads/<filename> (use /tmp on Vercel)
+if os.getenv("VERCEL"):
+    UPLOAD_DIR = Path("/tmp/uploads")
+else:
+    UPLOAD_DIR = Path(__file__).resolve().parents[2] / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
 

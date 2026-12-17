@@ -16,8 +16,8 @@ from app.database import get_db
 
 router = APIRouter()
 
-# Directory where uploaded resumes are stored locally
-UPLOAD_DIR = Path(__file__).resolve().parents[5] / "uploads"
+# Directory where uploaded resumes are stored locally (use /tmp on Vercel)
+UPLOAD_DIR = Path("/tmp/uploads") if os.getenv("VERCEL") else (Path(__file__).resolve().parents[5] / "uploads")
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_TYPES = {
@@ -148,6 +148,8 @@ async def upload_resume(
 ) -> Any:
     """Upload a new resume (PDF or DOCX). Validates type and size."""
     from app.models.resume import Resume
+    from app.models.extracted_resume_data import ExtractedResumeData
+    from app.utils.file_parser import extract_text
 
     content_type = file.content_type or ""
     if content_type not in ALLOWED_TYPES:
@@ -169,9 +171,17 @@ async def upload_resume(
     safe_name = f"{file_id}.{file_ext}"
     dest = UPLOAD_DIR / safe_name
 
-    # Save to disk
+    # Save to disk (best effort for local; /tmp on serverless)
+    dest.parent.mkdir(parents=True, exist_ok=True)
     with open(dest, "wb") as f:
         f.write(contents)
+
+    # Cache extracted raw_text in DB so serverless containers can analyze without shared disk
+    extracted_raw_text = ""
+    try:
+        extracted_raw_text = extract_text(file.filename or safe_name, contents)
+    except Exception:
+        extracted_raw_text = ""
 
     effective_title = title.strip() or (file.filename or "My Resume").rsplit(".", 1)[0]
 
@@ -196,6 +206,18 @@ async def upload_resume(
         resume.is_default = True
 
     db.add(resume)
+    await db.flush()
+
+    if extracted_raw_text:
+        db.add(
+            ExtractedResumeData(
+                id=str(uuid.uuid4()),
+                resume_id=file_id,
+                user_id=str(current_user.id),
+                raw_text=extracted_raw_text,
+            )
+        )
+
     await db.commit()
     await db.refresh(resume)
 

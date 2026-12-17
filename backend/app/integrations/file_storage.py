@@ -6,9 +6,9 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# Base directory for local storage fallback
+# Base directory for local storage fallback (use writable /tmp on Vercel)
 BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
-LOCAL_UPLOAD_DIR = BACKEND_DIR / "uploads"
+LOCAL_UPLOAD_DIR = Path("/tmp/uploads") if os.getenv("VERCEL") else (BACKEND_DIR / "uploads")
 
 
 class FileStorageService:

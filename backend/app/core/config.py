@@ -1,8 +1,16 @@
+import os
 from pydantic_settings import BaseSettings
 
 
+def _default_database_url() -> str:
+    """Use writable /tmp SQLite on Vercel when DATABASE_URL is not configured."""
+    if os.getenv("VERCEL"):
+        return "sqlite+aiosqlite:////tmp/applymate.db"
+    return "sqlite+aiosqlite:///./applymate.db"
+
+
 class Settings(BaseSettings):
-    DATABASE_URL: str = "postgresql+asyncpg://postgres:password@localhost:5432/applymate"
+    DATABASE_URL: str = _default_database_url()
     JWT_SECRET_KEY: str = "change-me-in-production"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60

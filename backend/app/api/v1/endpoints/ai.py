@@ -223,8 +223,13 @@ async def chat(
     assistant_content = ""
     if _is_ai_available() and settings.GEMINI_API_KEY:
         try:
-            import google.generativeai as genai
-            genai.configure(api_key=settings.GEMINI_API_KEY)
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(
+                api_key=settings.GEMINI_API_KEY,
+                http_options=types.HttpOptions(timeout=12000),
+            )
 
             system_prompt = (
                 "You are ApplyMate AI, an intelligent, empathetic career coach and job application copilot. "
@@ -234,16 +239,20 @@ async def chat(
             )
 
             if history_context:
-                prompt = f"{system_prompt}\n\nRecent Conversation:\n{history_context}\n\nCandidate: {req.message}\nApplyMate AI:"
+                user_prompt = f"Recent Conversation:\n{history_context}\n\nCandidate: {req.message}\nApplyMate AI:"
             else:
-                prompt = f"{system_prompt}\n\nCandidate: {req.message}\nApplyMate AI:"
+                user_prompt = f"Candidate: {req.message}\nApplyMate AI:"
 
-            # Try models in priority order (gemini-3.5-flash has active quota)
-            models_to_try = ["gemini-3.5-flash", "gemini-2.5-flash", "gemini-flash-latest"]
+            # Try fast, active-quota models in priority order
+            models_to_try = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.8-flash"]
+            config = types.GenerateContentConfig(system_instruction=system_prompt)
             for m_name in models_to_try:
                 try:
-                    model = genai.GenerativeModel(m_name)
-                    response = model.generate_content(prompt)
+                    response = client.models.generate_content(
+                        model=m_name,
+                        contents=user_prompt,
+                        config=config,
+                    )
                     if response and response.text:
                         assistant_content = response.text.strip()
                         break

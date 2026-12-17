@@ -1,0 +1,21 @@
+# Exclude local virtualenvs, node_modules, DBs, and build artifacts from Vercel uploads
+backend/venv/
+backend/.venv/
+venv/
+.venv/
+frontend/node_modules/
+node_modules/
+frontend/dist/
+dist/
+**/__pycache__/
+*.pyc
+backend/*.db
+backend/*.db-journal
+*.sqlite
+*.db
+uploads/
+backend/uploads/
+.env
+backend/.env
+frontend/.env
+.git/

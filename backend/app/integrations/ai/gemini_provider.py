@@ -10,14 +10,14 @@ from .base import AIProvider
 
 logger = logging.getLogger(__name__)
 
-# Try importing google.generativeai safely
+# Try importing google.genai safely
 try:
-    import google.generativeai as genai
-    from google.generativeai.types import GenerationConfig
+    from google import genai
+    from google.genai import types
     HAS_GENAI = True
 except ImportError:
     genai = None
-    GenerationConfig = None
+    types = None
     HAS_GENAI = False
 
 
@@ -36,20 +36,24 @@ class GeminiProvider(AIProvider):
     def __init__(
         self,
         api_key: Optional[str] = None,
-        model_name: str = "gemini-3.5-flash",
-        pro_model_name: str = "gemini-pro-latest",
+        model_name: str = "gemini-3.5-flash-lite",
+        pro_model_name: str = "gemini-3.5-flash",
     ):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY", "")
         self.model_name = model_name
         self.pro_model_name = pro_model_name
         self._last_call_timestamp: float = 0.0
         self._min_call_interval: float = 0.5  # Rate limiting: min 500ms between calls
+        self._client = None
 
         if HAS_GENAI and self.api_key:
             try:
-                genai.configure(api_key=self.api_key)
+                self._client = genai.Client(
+                    api_key=self.api_key,
+                    http_options=types.HttpOptions(timeout=15000),
+                )
             except Exception as e:
-                logger.warning("Failed to configure genai: %s", e)
+                logger.warning("Failed to initialize google.genai Client: %s", e)
 
     def _rate_limit(self):
         """Simple rate limiting to prevent hitting Gemini RPM limits."""
@@ -67,28 +71,26 @@ class GeminiProvider(AIProvider):
         retries: int = 2,
     ) -> str:
         """Execute a call to Gemini model with retry and error handling."""
-        if not HAS_GENAI or not self.api_key:
-            raise RuntimeError("Gemini API key is not configured or google-generativeai is missing.")
+        if not HAS_GENAI or not self.api_key or self._client is None:
+            raise RuntimeError("Gemini API key is not configured or google-genai is missing.")
 
         chosen_model = self.pro_model_name if use_pro else self.model_name
         self._rate_limit()
 
-        kwargs: Dict[str, Any] = {}
+        config_kwargs: Dict[str, Any] = {}
         if system_instruction:
-            kwargs["system_instruction"] = system_instruction
-
-        model = genai.GenerativeModel(chosen_model, **kwargs)
-
-        generation_config = {}
+            config_kwargs["system_instruction"] = system_instruction
         if is_json:
-            generation_config["response_mime_type"] = "application/json"
+            config_kwargs["response_mime_type"] = "application/json"
+        config = types.GenerateContentConfig(**config_kwargs) if config_kwargs else None
 
         last_err = None
         for attempt in range(retries + 1):
             try:
-                response = model.generate_content(
-                    prompt,
-                    generation_config=generation_config if generation_config else None,
+                response = self._client.models.generate_content(
+                    model=chosen_model,
+                    contents=prompt,
+                    config=config,
                 )
                 if response and response.text:
                     return response.text
