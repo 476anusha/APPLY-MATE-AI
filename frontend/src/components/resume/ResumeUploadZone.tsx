@@ -8,8 +8,13 @@ const COMMON_ROLES = [
   'Frontend Developer',
   'Software Engineer',
   'AI / ML Engineer',
+  'Data Scientist',
   'Data Analyst',
   'DevOps Engineer',
+  'Mobile App Developer',
+  'QA / Automation Engineer',
+  'UI/UX Designer',
+  'Product Manager',
 ];
 
 export interface ResumeUploadZoneProps {
@@ -41,7 +46,7 @@ export const ResumeUploadZone: React.FC<ResumeUploadZoneProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!targetRole.trim()) {
-      setError('Please enter or select the target job role for ATS scoring.');
+      setError('Please select or enter the role you are applying for.');
       return;
     }
     if (!file) {
@@ -59,30 +64,56 @@ export const ResumeUploadZone: React.FC<ResumeUploadZoneProps> = ({
     }
   };
 
+  const isPresetRole = COMMON_ROLES.includes(targetRole);
+
   return (
     <form onSubmit={handleSubmit} className={`space-y-4 ${className}`}>
-      <div className="space-y-1.5">
-        <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-300">
-          <Briefcase className="w-3.5 h-3.5 text-indigo-400" />
-          Target Job Role <span className="text-rose-400">*</span>
+      <div className="space-y-2 rounded-xl border border-indigo-500/30 bg-indigo-950/20 p-3.5">
+        <label className="flex items-center gap-1.5 text-xs font-bold text-indigo-200">
+          <Briefcase className="w-4 h-4 text-indigo-400" />
+          Which role are you uploading this resume for? <span className="text-rose-400">*</span>
         </label>
-        <input
-          type="text"
-          value={targetRole}
-          onChange={(e) => { setTargetRole(e.target.value); setError(null); }}
-          required
-          placeholder="e.g. Backend Developer, Data Scientist, Frontend Engineer..."
-          className="w-full px-4 py-2.5 rounded-xl bg-slate-900 border border-slate-800 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
-        />
-        <div className="flex flex-wrap gap-1.5 pt-1">
-          {COMMON_ROLES.map((role) => (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <select
+            value={isPresetRole ? targetRole : targetRole ? '__custom__' : ''}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val && val !== '__custom__') {
+                setTargetRole(val);
+              } else if (val === '') {
+                setTargetRole('');
+              }
+              setError(null);
+            }}
+            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-slate-100 focus:outline-none focus:border-indigo-500 transition-colors"
+          >
+            <option value="">Select target job role...</option>
+            {COMMON_ROLES.map((role) => (
+              <option key={role} value={role}>
+                {role}
+              </option>
+            ))}
+            <option value="__custom__">Other / Custom Role...</option>
+          </select>
+
+          <input
+            type="text"
+            value={targetRole}
+            onChange={(e) => { setTargetRole(e.target.value); setError(null); }}
+            required
+            placeholder="Or type any role (e.g. Java Developer)"
+            className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 transition-colors"
+          />
+        </div>
+        <div className="flex flex-wrap gap-1.5 pt-0.5">
+          {COMMON_ROLES.slice(0, 6).map((role) => (
             <button
               key={role}
               type="button"
               onClick={() => { setTargetRole(role); setError(null); }}
               className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
                 targetRole === role
-                  ? 'bg-indigo-600/25 border-indigo-500 text-indigo-200'
+                  ? 'bg-indigo-600/30 border-indigo-400 text-indigo-100'
                   : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
               }`}
             >

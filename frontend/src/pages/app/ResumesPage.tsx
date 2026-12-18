@@ -35,6 +35,8 @@ export const ResumesPage: React.FC = () => {
   const [resumeToDelete, setResumeToDelete] = useState<Resume | null>(null);
   const [successToast, setSuccessToast] = useState<string | null>(null);
   const [tailoredVersions, setTailoredVersions] = useState<ResumeVersionItem[]>([]);
+  const [rolePromptResume, setRolePromptResume] = useState<Resume | null>(null);
+  const [rolePromptValue, setRolePromptValue] = useState('');
 
   // Fetch real resumes and tailored versions from backend on mount
   useEffect(() => {
@@ -236,24 +238,22 @@ export const ResumesPage: React.FC = () => {
           ))}
         </div>
       ) : resumes.length === 0 ? (
-        <div className="flex flex-col items-center justify-center p-12 text-center rounded-2xl border-2 border-dashed border-slate-800 bg-slate-900/40 space-y-4">
-          <div className="w-16 h-16 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
-            <FileText className="w-8 h-8" />
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/50 p-6 md:p-8 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-4 pb-4 border-b border-slate-800">
+            <div className="w-12 h-12 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 shrink-0">
+              <UploadCloud className="w-6 h-6" />
+            </div>
+            <div>
+              <h3 className="text-base font-bold text-white">Upload Your First Resume for Role-Based ATS Scoring</h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Tell us the target job role you are applying for, drop your PDF/DOCX resume, and get an ATS score tailored to that role.
+              </p>
+            </div>
           </div>
-          <div className="space-y-1">
-            <h3 className="text-base font-bold text-white">No resumes uploaded yet</h3>
-            <p className="text-xs text-slate-400 max-w-sm">
-              Upload your first resume in PDF or DOCX format to unlock AI matching, tailoring, and ATS score analysis.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setUploadModalOpen(true)}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-500 text-white shadow-md transition-all"
-          >
-            <UploadCloud className="w-4 h-4" />
-            Upload Your Resume Now
-          </button>
+          <ResumeUploadZone
+            onUpload={handleUploadResume}
+            isLoading={isUploading}
+          />
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -261,7 +261,10 @@ export const ResumesPage: React.FC = () => {
             <ResumeCard
               key={resume.id}
               resume={resume}
-              onAnalyze={handleAnalyze}
+              onAnalyze={(r) => {
+                setRolePromptResume(r);
+                setRolePromptValue(r.target_role || '');
+              }}
               onSetDefault={handleSetDefault}
               onDelete={handleDeleteClick}
               onView={handleView}
@@ -338,7 +341,7 @@ export const ResumesPage: React.FC = () => {
       {/* Upload Modal Dialog */}
       {uploadModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="relative w-full max-w-xl bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl text-slate-100 space-y-5">
+          <div className="relative w-full max-w-xl max-h-[90vh] overflow-y-auto bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl text-slate-100 space-y-5">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div className="flex items-center gap-3">
                 <div className="p-2 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400">
@@ -457,6 +460,86 @@ export const ResumesPage: React.FC = () => {
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Target Role Selection Modal before Analyze / Re-analyze */}
+      {rolePromptResume && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="relative w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-2xl text-slate-100 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-white">Target Role for ATS Evaluation</h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Specify the role you want &ldquo;{rolePromptResume.title || rolePromptResume.file_name}&rdquo; scored against.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRolePromptResume(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!rolePromptValue.trim()) return;
+                const target = rolePromptResume;
+                const chosenRole = rolePromptValue.trim();
+                setRolePromptResume(null);
+                handleAnalyze(target, chosenRole);
+              }}
+              className="space-y-4"
+            >
+              <div>
+                <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                  Target Job Role *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={rolePromptValue}
+                  onChange={(e) => setRolePromptValue(e.target.value)}
+                  placeholder="e.g. Backend Developer, Data Analyst, Frontend Engineer"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {['Full Stack Developer', 'Backend Developer', 'Frontend Developer', 'Software Engineer', 'Data Analyst', 'AI / ML Engineer'].map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setRolePromptValue(r)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
+                      rolePromptValue === r
+                        ? 'bg-indigo-600/30 border-indigo-400 text-indigo-100'
+                        : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setRolePromptResume(null)}
+                  className="flex-1 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={!rolePromptValue.trim()}
+                  className="flex-1 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white disabled:opacity-50"
+                >
+                  Evaluate ATS Score
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
