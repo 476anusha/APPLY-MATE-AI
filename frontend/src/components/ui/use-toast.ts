@@ -1,7 +1,7 @@
 import * as React from "react"
 
-const TOAST_LIMIT = 5
-const TOAST_REMOVE_DELAY = 5000
+const TOAST_LIMIT = 1
+const TOAST_REMOVE_DELAY = 2600
 
 export type ToastActionElement = React.ReactElement
 
@@ -162,6 +162,11 @@ function toast({ ...props }: Toast) {
     },
   })
 
+  // Auto-dismiss after a short delay so toasts never stack forever
+  setTimeout(() => {
+    dismiss()
+  }, TOAST_REMOVE_DELAY)
+
   return {
     id: id,
     dismiss,
@@ -180,7 +185,7 @@ function useToast() {
         listeners.splice(index, 1)
       }
     }
-  }, [state])
+  }, [])
 
   return {
     ...state,

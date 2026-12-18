@@ -1,17 +1,23 @@
-"""Arbeitnow API job provider (free, European & remote jobs)."""
+"""Arbeitnow API job provider (live European & remote tech jobs)."""
+import hashlib
 import logging
 from datetime import datetime, timezone
 from typing import Any
 import httpx
 
-from app.integrations.job_providers.base import BaseJobProvider
+from app.core.config import settings
+from app.integrations.job_providers.base import (
+    BaseJobProvider,
+    clean_job_html,
+    extract_job_skills,
+    infer_experience_level,
+)
 
 logger = logging.getLogger(__name__)
 
 
 class ArbeitnowJobProvider(BaseJobProvider):
     provider_name = "arbeitnow"
-    BASE_URL = "https://www.arbeitnow.com/api/job-board-api"
 
     async def fetch_jobs(
         self,
@@ -20,13 +26,14 @@ class ArbeitnowJobProvider(BaseJobProvider):
         limit: int = 20,
         **kwargs: Any,
     ) -> list[dict[str, Any]]:
-        """Fetch jobs from the free Arbeitnow API."""
+        """Fetch live jobs from Arbeitnow (`ARBEITNOW_API_URL` env var)."""
+        base_url = (settings.ARBEITNOW_API_URL or "https://www.arbeitnow.com/api/job-board-api").strip()
         jobs: list[dict[str, Any]] = []
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.get(self.BASE_URL)
+            async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+                resp = await client.get(base_url)
                 if resp.status_code != 200:
-                    logger.warning(f"Arbeitnow API returned status {resp.status_code}")
+                    logger.warning("Arbeitnow API returned status %s", resp.status_code)
                     return []
 
                 data = resp.json()
@@ -37,14 +44,15 @@ class ArbeitnowJobProvider(BaseJobProvider):
                         break
 
                     title = item.get("title") or ""
-                    desc = item.get("description") or ""
-                    tags = item.get("tags") or []
+                    plain_desc = clean_job_html(item.get("description") or "")
+                    tags = [str(t) for t in (item.get("tags") or []) if t]
+                    company = item.get("company_name") or "Tech Company"
 
-                    # Filter by query if specified
-                    if query and query.lower() not in title.lower() and query.lower() not in desc.lower():
-                        continue
+                    if query:
+                        ql = query.lower()
+                        if ql not in title.lower() and ql not in company.lower() and ql not in plain_desc.lower() and not any(ql in t.lower() for t in tags):
+                            continue
 
-                    # Filter by location if specified
                     job_loc = item.get("location") or "Remote"
                     if location and location.lower() not in job_loc.lower():
                         continue
@@ -58,35 +66,41 @@ class ArbeitnowJobProvider(BaseJobProvider):
                         except Exception:
                             pass
 
-                    job_types = item.get("job_types") or []
+                    job_types = [str(t).lower() for t in (item.get("job_types") or [])]
                     emp_type = "full-time"
-                    if "part-time" in [t.lower() for t in job_types]:
+                    if any("part" in t for t in job_types):
                         emp_type = "part-time"
+                    elif any("intern" in t for t in job_types):
+                        emp_type = "internship"
+                    elif any("contract" in t or "freelance" in t for t in job_types):
+                        emp_type = "contract"
 
-                    normalized: dict[str, Any] = {
-                        "external_id": item.get("slug") or str(hash(title + item.get("company_name", ""))),
+                    slug = item.get("slug") or hashlib.md5(f"{title}:{company}".encode()).hexdigest()[:16]
+                    skills = extract_job_skills(f"{title}\n{plain_desc}", seed_tags=tags)
+
+                    jobs.append({
+                        "external_id": str(slug),
                         "provider": self.provider_name,
                         "title": title or "Software Position",
-                        "company": item.get("company_name") or "Tech Company",
+                        "company": company,
                         "company_logo_url": None,
                         "location": job_loc,
                         "is_remote": is_remote,
-                        "work_type": "remote" if is_remote else "hybrid",
+                        "work_type": "remote" if is_remote else "onsite",
                         "employment_type": emp_type,
-                        "experience_level": "mid",
+                        "experience_level": infer_experience_level(title, plain_desc),
                         "salary_min": None,
                         "salary_max": None,
                         "salary_currency": "EUR",
-                        "description": desc,
-                        "requirements": tags,
-                        "required_skills": tags,
+                        "description": plain_desc or "View full role details via the Apply link.",
+                        "requirements": skills,
+                        "required_skills": skills,
                         "preferred_skills": [],
                         "application_url": item.get("url") or "",
                         "posted_at": posted_at,
                         "is_active": True,
-                    }
-                    jobs.append(normalized)
+                    })
         except Exception as e:
-            logger.error(f"Error fetching jobs from Arbeitnow: {e}")
+            logger.error("Error fetching jobs from Arbeitnow: %s", e)
 
         return jobs

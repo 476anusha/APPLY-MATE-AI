@@ -55,4 +55,11 @@ export const jobService = {
     const response = await api.get<PersistedJobMatch[]>('/jobs/matches')
     return response.data
   },
+
+  async syncJobs(q?: string, location?: string): Promise<{ synced: Record<string, number>; total_fetched: number }> {
+    const response = await api.post('/jobs/sync', null, {
+      params: { q: q || undefined, location: location || undefined },
+    })
+    return response.data
+  },
 }

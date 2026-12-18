@@ -30,4 +30,8 @@ export const notificationService = {
   deleteNotification: async (id: string): Promise<void> => {
     await api.delete(`/notifications/${id}`)
   },
+
+  clearAll: async (): Promise<void> => {
+    await api.delete('/notifications/clear')
+  },
 }

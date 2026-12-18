@@ -92,7 +92,14 @@ export default function NotificationsPage() {
     mutationFn: (id: string) => notificationService.deleteNotification(id),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['notifications'] })
-      toast.success('Notification deleted')
+    },
+  })
+
+  const clearAllMutation = useMutation({
+    mutationFn: () => notificationService.clearAll(),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['notifications'] })
+      toast.success('Cleared all notifications')
     },
   })
 
@@ -115,16 +122,28 @@ export default function NotificationsPage() {
         title="Notifications"
         description={`Stay updated on AI resume analyses, job matches, application updates, and subscription activity (${unreadCount} unread).`}
         actions={
-          unreadCount > 0 ? (
-            <button
-              onClick={() => markAllReadMutation.mutate()}
-              disabled={markAllReadMutation.isPending}
-              className="inline-flex items-center gap-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/30 px-4 py-2 text-sm font-medium text-purple-200 transition-colors disabled:opacity-50"
-            >
-              <CheckCheck className="h-4 w-4" />
-              Mark All Read
-            </button>
-          ) : undefined
+          <div className="flex items-center gap-2">
+            {unreadCount > 0 && (
+              <button
+                onClick={() => markAllReadMutation.mutate()}
+                disabled={markAllReadMutation.isPending}
+                className="inline-flex items-center gap-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/30 px-4 py-2 text-sm font-medium text-purple-200 transition-colors disabled:opacity-50"
+              >
+                <CheckCheck className="h-4 w-4" />
+                Mark All Read
+              </button>
+            )}
+            {notifications.length > 0 && (
+              <button
+                onClick={() => clearAllMutation.mutate()}
+                disabled={clearAllMutation.isPending}
+                className="inline-flex items-center gap-2 rounded-xl bg-slate-800 hover:bg-red-500/20 border border-slate-700 hover:border-red-500/30 px-3.5 py-2 text-sm font-medium text-slate-300 hover:text-red-300 transition-colors disabled:opacity-50"
+              >
+                <Trash2 className="h-4 w-4" />
+                Clear All
+              </button>
+            )}
+          </div>
         }
       />
 

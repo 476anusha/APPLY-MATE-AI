@@ -1,14 +1,8 @@
 import { useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Loader2, ChevronDown, ChevronRight, Lightbulb, Mic, MessageSquare, Code, Briefcase } from 'lucide-react'
 import { aiService } from '@/services/ai.service'
-
-const DEMO_JOBS = [
-  { id: 'demo-001', title: 'Python Backend Developer', company: 'TechCorp Solutions' },
-  { id: 'demo-002', title: 'React Frontend Developer', company: 'Innovate Labs' },
-  { id: 'demo-003', title: 'Full Stack Engineer', company: 'StartupX' },
-  { id: 'demo-004', title: 'Data Scientist', company: 'Analytics Pro' },
-]
+import { jobService } from '@/services/job.service'
 
 export default function InterviewPage() {
   const [selectedJobId, setSelectedJobId] = useState('')
@@ -16,6 +10,13 @@ export default function InterviewPage() {
   const [practiceMode, setPracticeMode] = useState(false)
   const [practiceIndex, setPracticeIndex] = useState(0)
   const [userAnswer, setUserAnswer] = useState('')
+
+  const { data: liveJobsData, isLoading: jobsLoading } = useQuery({
+    queryKey: ['interview-live-jobs'],
+    queryFn: () => jobService.searchJobs({ size: 8 }),
+    staleTime: 120000,
+  })
+  const liveJobs = liveJobsData?.items ?? []
 
   const { mutate: generatePrep, isPending: isLoading } = useMutation({
     mutationFn: (jobId: string) => aiService.getInterviewPrep(jobId),
@@ -37,22 +38,30 @@ export default function InterviewPage() {
 
       {/* Job selector */}
       <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
-        <h2 className="text-base font-semibold text-white">Select a Job</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {DEMO_JOBS.map(j => (
-            <button
-              key={j.id}
-              onClick={() => setSelectedJobId(j.id)}
-              className={`flex items-start gap-3 p-3 rounded-lg border text-left transition-all ${selectedJobId === j.id ? 'border-purple-500 bg-purple-500/10' : 'border-slate-700 bg-slate-800 hover:border-slate-600'}`}
-            >
-              <Briefcase className={`w-4 h-4 mt-0.5 flex-shrink-0 ${selectedJobId === j.id ? 'text-purple-400' : 'text-slate-500'}`} />
-              <div>
-                <p className={`text-sm font-medium ${selectedJobId === j.id ? 'text-purple-300' : 'text-white'}`}>{j.title}</p>
-                <p className="text-xs text-slate-400">{j.company}</p>
-              </div>
-            </button>
-          ))}
-        </div>
+        <h2 className="text-base font-semibold text-white">Select a Live Job</h2>
+        {jobsLoading ? (
+          <div className="flex items-center gap-2 text-xs text-slate-400 py-4">
+            <Loader2 className="w-4 h-4 animate-spin" /> Loading live roles...
+          </div>
+        ) : liveJobs.length === 0 ? (
+          <p className="text-xs text-slate-400 py-2">No live jobs loaded yet — visit Discover Jobs to sync listings.</p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {liveJobs.map(j => (
+              <button
+                key={j.id}
+                onClick={() => setSelectedJobId(j.id)}
+                className={`flex items-start gap-3 p-3 rounded-lg border text-left transition-all ${selectedJobId === j.id ? 'border-purple-500 bg-purple-500/10' : 'border-slate-700 bg-slate-800 hover:border-slate-600'}`}
+              >
+                <Briefcase className={`w-4 h-4 mt-0.5 flex-shrink-0 ${selectedJobId === j.id ? 'text-purple-400' : 'text-slate-500'}`} />
+                <div className="min-w-0">
+                  <p className={`text-sm font-medium truncate ${selectedJobId === j.id ? 'text-purple-300' : 'text-white'}`}>{j.title}</p>
+                  <p className="text-xs text-slate-400 truncate">{j.company} · {j.provider}</p>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
         <button
           onClick={() => selectedJobId && generatePrep(selectedJobId)}
           disabled={!selectedJobId || isLoading}

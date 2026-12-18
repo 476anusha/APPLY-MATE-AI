@@ -1,141 +1,170 @@
-"""Jobs endpoint — search, providers, get, AI job matching (`job_matches` + `job_providers`)."""
+"""Jobs endpoint — live job aggregation (Adzuna, Remotive, Arbeitnow), DB persistence & AI matching."""
+import asyncio
+import logging
 import uuid
-from typing import Any, List, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_active_user
 from app.database import get_db
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-# ── Demo job data ─────────────────────────────────────────────────────────────
+def _serialize_job(job: Any) -> Dict[str, Any]:
+    return {
+        "id": str(job.id),
+        "external_id": job.external_id,
+        "provider": job.provider,
+        "title": job.title,
+        "company": job.company,
+        "company_logo_url": job.company_logo_url,
+        "location": job.location,
+        "is_remote": job.is_remote,
+        "work_type": job.work_type,
+        "employment_type": job.employment_type,
+        "experience_level": job.experience_level,
+        "salary_min": job.salary_min,
+        "salary_max": job.salary_max,
+        "salary_currency": job.salary_currency,
+        "description": job.description,
+        "requirements": list(job.requirements or []),
+        "required_skills": list(job.required_skills or []),
+        "preferred_skills": list(job.preferred_skills or []),
+        "application_url": job.application_url,
+        "posted_at": job.posted_at.isoformat() if hasattr(job.posted_at, "isoformat") else str(job.posted_at),
+        "is_active": job.is_active,
+        "is_demo": False,
+    }
 
-DEMO_JOBS = [
-    {
-        "id": "demo-001", "external_id": "d001", "provider": "demo",
-        "title": "Python Backend Developer", "company": "TechCorp Solutions",
-        "company_logo_url": None, "location": "Bangalore, India", "is_remote": False,
-        "work_type": "hybrid", "employment_type": "full-time", "experience_level": "entry",
-        "salary_min": 600000, "salary_max": 1000000, "salary_currency": "INR",
-        "description": "We are looking for a passionate Python developer to join our backend team. You will build scalable REST APIs, work with PostgreSQL databases, and collaborate with frontend engineers.\n\nResponsibilities:\n- Design and implement RESTful APIs using FastAPI or Django\n- Write clean, testable Python code\n- Optimize database queries with PostgreSQL and SQLAlchemy\n- Participate in code reviews and agile ceremonies\n\nRequirements:\n- 0-2 years of Python experience\n- Familiarity with FastAPI or Django\n- Understanding of SQL and ORM concepts\n- Knowledge of Git and basic CI/CD",
-        "required_skills": ["Python", "FastAPI", "PostgreSQL", "Git", "REST APIs"],
-        "preferred_skills": ["Docker", "Redis", "AWS", "Pytest"],
-        "application_url": "https://example.com/apply/d001",
-        "posted_at": "2026-11-01T00:00:00Z", "is_active": True,
-    },
-    {
-        "id": "demo-002", "external_id": "d002", "provider": "demo",
-        "title": "React Frontend Developer", "company": "Innovate Labs",
-        "company_logo_url": None, "location": "Remote", "is_remote": True,
-        "work_type": "remote", "employment_type": "full-time", "experience_level": "entry",
-        "salary_min": 500000, "salary_max": 900000, "salary_currency": "INR",
-        "description": "Join our product team to build beautiful, performant React applications. You'll work on our SaaS dashboard used by thousands of customers.\n\nResponsibilities:\n- Build responsive UI components with React and TypeScript\n- Integrate with backend REST APIs\n- Optimize application performance\n- Write unit and integration tests\n\nRequirements:\n- Strong React.js skills\n- TypeScript proficiency\n- CSS/Tailwind CSS experience\n- Understanding of state management (Redux/Zustand/Context)",
-        "required_skills": ["React", "TypeScript", "JavaScript", "CSS", "Git"],
-        "preferred_skills": ["Tailwind CSS", "Next.js", "GraphQL", "Vitest"],
-        "application_url": "https://example.com/apply/d002",
-        "posted_at": "2026-11-03T00:00:00Z", "is_active": True,
-    },
-    {
-        "id": "demo-003", "external_id": "d003", "provider": "demo",
-        "title": "Full Stack Engineer", "company": "StartupX",
-        "company_logo_url": None, "location": "Hyderabad, India", "is_remote": False,
-        "work_type": "onsite", "employment_type": "full-time", "experience_level": "mid",
-        "salary_min": 1000000, "salary_max": 1800000, "salary_currency": "INR",
-        "description": "We're a fast-growing startup seeking a Full Stack Engineer to own features end-to-end. You'll work across our Python backend and React frontend.\n\nResponsibilities:\n- Build features across the full stack (Python + React)\n- Design database schemas and write migrations\n- Implement real-time features using WebSockets\n- Deploy and monitor applications on AWS\n\nRequirements:\n- 2+ years of full-stack experience\n- Proficiency in Python (Django or FastAPI) and React\n- Experience with PostgreSQL\n- Familiarity with cloud platforms",
-        "required_skills": ["Python", "React", "PostgreSQL", "REST APIs", "Git"],
-        "preferred_skills": ["AWS", "Docker", "Redis", "WebSockets", "TypeScript"],
-        "application_url": "https://example.com/apply/d003",
-        "posted_at": "2026-11-05T00:00:00Z", "is_active": True,
-    },
-    {
-        "id": "demo-004", "external_id": "d004", "provider": "demo",
-        "title": "Data Scientist", "company": "Analytics Pro",
-        "company_logo_url": None, "location": "Mumbai, India", "is_remote": True,
-        "work_type": "hybrid", "employment_type": "full-time", "experience_level": "entry",
-        "salary_min": 700000, "salary_max": 1200000, "salary_currency": "INR",
-        "description": "Join our data science team to build ML models that drive business decisions.\n\nResponsibilities:\n- Develop and deploy machine learning models\n- Perform exploratory data analysis\n- Build data pipelines using Python\n- Communicate insights to stakeholders\n\nRequirements:\n- Strong Python skills (NumPy, Pandas, Scikit-learn)\n- Understanding of machine learning concepts\n- SQL proficiency\n- Experience with Jupyter notebooks",
-        "required_skills": ["Python", "Machine Learning", "Pandas", "NumPy", "SQL"],
-        "preferred_skills": ["TensorFlow", "PyTorch", "Spark", "Tableau", "Scikit-learn"],
-        "application_url": "https://example.com/apply/d004",
-        "posted_at": "2026-11-02T00:00:00Z", "is_active": True,
-    },
-    {
-        "id": "demo-005", "external_id": "d005", "provider": "demo",
-        "title": "DevOps Engineer", "company": "CloudFirst Technologies",
-        "company_logo_url": None, "location": "Remote", "is_remote": True,
-        "work_type": "remote", "employment_type": "full-time", "experience_level": "mid",
-        "salary_min": 1200000, "salary_max": 2000000, "salary_currency": "INR",
-        "description": "Looking for a DevOps Engineer to build and maintain our cloud infrastructure.\n\nResponsibilities:\n- Design and maintain CI/CD pipelines\n- Manage Kubernetes clusters on AWS/GCP\n- Implement monitoring and alerting\n- Collaborate with dev teams on deployment strategies\n\nRequirements:\n- 2+ years DevOps experience\n- Strong knowledge of Docker and Kubernetes\n- Experience with AWS or GCP\n- Proficiency with Terraform or Ansible",
-        "required_skills": ["Docker", "Kubernetes", "AWS", "CI/CD", "Linux"],
-        "preferred_skills": ["Terraform", "Ansible", "Prometheus", "Grafana", "Python"],
-        "application_url": "https://example.com/apply/d005",
-        "posted_at": "2026-11-04T00:00:00Z", "is_active": True,
-    },
-    {
-        "id": "demo-006", "external_id": "d006", "provider": "demo",
-        "title": "Machine Learning Engineer", "company": "AI Ventures",
-        "company_logo_url": None, "location": "Pune, India", "is_remote": False,
-        "work_type": "hybrid", "employment_type": "full-time", "experience_level": "mid",
-        "salary_min": 1500000, "salary_max": 2500000, "salary_currency": "INR",
-        "description": "Build production-grade ML systems at scale.\n\nResponsibilities:\n- Design and implement ML pipelines\n- Deploy models to production using MLflow\n- Optimize inference performance\n- Collaborate with data scientists\n\nRequirements:\n- Strong Python and ML skills\n- Experience with PyTorch or TensorFlow\n- Understanding of MLOps practices\n- Cloud platform experience (AWS/GCP)",
-        "required_skills": ["Python", "PyTorch", "TensorFlow", "MLOps", "AWS"],
-        "preferred_skills": ["MLflow", "Kubernetes", "CUDA", "FastAPI", "Docker"],
-        "application_url": "https://example.com/apply/d006",
-        "posted_at": "2026-11-06T00:00:00Z", "is_active": True,
-    },
-    {
-        "id": "demo-007", "external_id": "d007", "provider": "demo",
-        "title": "Node.js Backend Developer", "company": "WebSolutions Inc",
-        "company_logo_url": None, "location": "Chennai, India", "is_remote": False,
-        "work_type": "onsite", "employment_type": "full-time", "experience_level": "entry",
-        "salary_min": 500000, "salary_max": 850000, "salary_currency": "INR",
-        "description": "Join our backend team to build high-performance Node.js APIs.\n\nResponsibilities:\n- Build and maintain REST APIs with Node.js and Express\n- Design MongoDB schemas\n- Implement authentication and authorization\n- Write unit and integration tests\n\nRequirements:\n- Node.js proficiency\n- Express.js experience\n- MongoDB or MySQL knowledge\n- JavaScript/TypeScript skills",
-        "required_skills": ["Node.js", "JavaScript", "TypeScript", "MongoDB", "REST APIs"],
-        "preferred_skills": ["Redis", "Docker", "AWS Lambda", "Jest", "GraphQL"],
-        "application_url": "https://example.com/apply/d007",
-        "posted_at": "2026-11-07T00:00:00Z", "is_active": True,
-    },
-    {
-        "id": "demo-008", "external_id": "d008", "provider": "demo",
-        "title": "Android Developer", "company": "Mobile First",
-        "company_logo_url": None, "location": "Delhi, India", "is_remote": True,
-        "work_type": "remote", "employment_type": "full-time", "experience_level": "entry",
-        "salary_min": 600000, "salary_max": 1000000, "salary_currency": "INR",
-        "description": "Build beautiful Android applications used by millions.\n\nResponsibilities:\n- Develop Android apps using Kotlin and Jetpack Compose\n- Integrate with REST APIs\n- Write clean, maintainable code\n- Optimize app performance\n\nRequirements:\n- Kotlin proficiency\n- Jetpack Compose experience\n- Understanding of Android architecture components\n- REST API integration experience",
-        "required_skills": ["Kotlin", "Android", "Jetpack Compose", "REST APIs", "Git"],
-        "preferred_skills": ["MVVM", "Coroutines", "Dagger/Hilt", "Firebase", "Room"],
-        "application_url": "https://example.com/apply/d008",
-        "posted_at": "2026-11-08T00:00:00Z", "is_active": True,
-    },
-    {
-        "id": "demo-009", "external_id": "d009", "provider": "demo",
-        "title": "UI/UX Designer", "company": "Design Studio",
-        "company_logo_url": None, "location": "Bangalore, India", "is_remote": True,
-        "work_type": "hybrid", "employment_type": "full-time", "experience_level": "entry",
-        "salary_min": 500000, "salary_max": 900000, "salary_currency": "INR",
-        "description": "Create beautiful user experiences for our SaaS products.\n\nResponsibilities:\n- Design user interfaces for web and mobile\n- Create wireframes, prototypes, and high-fidelity mockups\n- Conduct user research and usability testing\n- Collaborate with engineers on implementation\n\nRequirements:\n- Proficiency in Figma or Sketch\n- Understanding of UX principles\n- Portfolio demonstrating product design work\n- Basic understanding of HTML/CSS",
-        "required_skills": ["Figma", "UI Design", "UX Research", "Prototyping", "Wireframing"],
-        "preferred_skills": ["Framer", "HTML", "CSS", "Adobe XD", "User Testing"],
-        "application_url": "https://example.com/apply/d009",
-        "posted_at": "2026-11-09T00:00:00Z", "is_active": True,
-    },
-    {
-        "id": "demo-010", "external_id": "d010", "provider": "demo",
-        "title": "Cloud Solutions Architect", "company": "Enterprise Tech",
-        "company_logo_url": None, "location": "Remote", "is_remote": True,
-        "work_type": "remote", "employment_type": "full-time", "experience_level": "senior",
-        "salary_min": 2500000, "salary_max": 4000000, "salary_currency": "INR",
-        "description": "Lead cloud architecture decisions for enterprise clients.\n\nResponsibilities:\n- Design scalable cloud architectures on AWS/Azure/GCP\n- Lead technical discussions with stakeholders\n- Define cloud migration strategies\n- Mentor junior engineers\n\nRequirements:\n- 5+ years cloud experience\n- AWS/Azure/GCP certifications preferred\n- Strong architecture design skills\n- Excellent communication skills",
-        "required_skills": ["AWS", "Azure", "GCP", "Terraform", "Architecture Design"],
-        "preferred_skills": ["Kubernetes", "Microservices", "Security", "Cost Optimization"],
-        "application_url": "https://example.com/apply/d010",
-        "posted_at": "2026-11-10T00:00:00Z", "is_active": True,
-    },
-]
+
+def _deterministic_job_uuid(provider: str, external_id: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, f"applymate-job:{provider}:{external_id}"))
+
+
+async def _sync_live_jobs_to_db(
+    db: AsyncSession,
+    query: str = "",
+    location: str = "",
+    limit_per_provider: int = 15,
+) -> Dict[str, int]:
+    """Fetch live listings concurrently from Adzuna/Remotive/Arbeitnow and upsert into `jobs`."""
+    from app.integrations.job_providers.adzuna import AdzunaJobProvider
+    from app.integrations.job_providers.arbeitnow import ArbeitnowJobProvider
+    from app.integrations.job_providers.remotive import RemotiveJobProvider
+    from app.models.job import Job
+    from app.models.job_provider import JobProvider
+
+    providers = [
+        AdzunaJobProvider(),
+        RemotiveJobProvider(),
+        ArbeitnowJobProvider(),
+    ]
+
+    results = await asyncio.gather(
+        *(p.fetch_jobs(query=query or "", location=location or "", limit=limit_per_provider) for p in providers),
+        return_exceptions=True,
+    )
+
+    counts: Dict[str, int] = {}
+    now = datetime.now(timezone.utc)
+    synced_providers: set[str] = set()
+
+    for prov, res in zip(providers, results):
+        if isinstance(res, Exception) or not isinstance(res, list):
+            logger.warning("Provider %s live fetch error: %s", prov.provider_name, res)
+            counts[prov.provider_name] = 0
+            continue
+
+        upserted = 0
+        for item in res:
+            ext_id = str(item.get("external_id") or "").strip()[:255]
+            provider_name = str(item.get("provider") or prov.provider_name)[:50]
+            if not ext_id:
+                continue
+
+            existing = (
+                await db.execute(
+                    select(Job).where(Job.external_id == ext_id, Job.provider == provider_name)
+                )
+            ).scalar_one_or_none()
+
+            posted_val = item.get("posted_at")
+            if isinstance(posted_val, str):
+                try:
+                    posted_val = datetime.fromisoformat(posted_val.replace("Z", "+00:00"))
+                except Exception:
+                    posted_val = now
+            elif not isinstance(posted_val, datetime):
+                posted_val = now
+
+            if existing is None:
+                job_id = _deterministic_job_uuid(provider_name, ext_id)
+                row = Job(
+                    id=job_id,
+                    external_id=ext_id,
+                    provider=provider_name,
+                    title=str(item.get("title") or "Software Engineer")[:255],
+                    company=str(item.get("company") or "Company")[:255],
+                    company_logo_url=(str(item["company_logo_url"])[:1024] if item.get("company_logo_url") else None),
+                    location=str(item.get("location") or "Remote")[:255],
+                    is_remote=bool(item.get("is_remote", False)),
+                    work_type=str(item.get("work_type") or "remote")[:20],
+                    employment_type=str(item.get("employment_type") or "full-time")[:30],
+                    experience_level=str(item.get("experience_level") or "mid")[:20],
+                    salary_min=item.get("salary_min"),
+                    salary_max=item.get("salary_max"),
+                    salary_currency=(str(item["salary_currency"])[:10] if item.get("salary_currency") else None),
+                    description=str(item.get("description") or ""),
+                    requirements=list(item.get("requirements") or []),
+                    required_skills=list(item.get("required_skills") or []),
+                    preferred_skills=list(item.get("preferred_skills") or []),
+                    application_url=str(item.get("application_url") or "")[:1024],
+                    posted_at=posted_val,
+                    is_active=True,
+                )
+                db.add(row)
+            else:
+                existing.title = str(item.get("title") or existing.title)[:255]
+                existing.company = str(item.get("company") or existing.company)[:255]
+                existing.location = str(item.get("location") or existing.location)[:255]
+                existing.is_remote = bool(item.get("is_remote", existing.is_remote))
+                existing.work_type = str(item.get("work_type") or existing.work_type)[:20]
+                existing.employment_type = str(item.get("employment_type") or existing.employment_type)[:30]
+                existing.experience_level = str(item.get("experience_level") or existing.experience_level)[:20]
+                if item.get("salary_min"):
+                    existing.salary_min = item["salary_min"]
+                if item.get("salary_max"):
+                    existing.salary_max = item["salary_max"]
+                if item.get("description"):
+                    existing.description = str(item["description"])
+                if item.get("required_skills"):
+                    existing.required_skills = list(item["required_skills"])
+                if item.get("application_url"):
+                    existing.application_url = str(item["application_url"])[:1024]
+                existing.is_active = True
+            upserted += 1
+
+        counts[prov.provider_name] = upserted
+        if upserted > 0:
+            synced_providers.add(prov.provider_name)
+
+    if synced_providers:
+        prov_rows = (
+            await db.execute(select(JobProvider).where(JobProvider.name.in_(list(synced_providers))))
+        ).scalars().all()
+        for p in prov_rows:
+            p.last_sync_at = now
+            p.is_active = True
+
+    await db.commit()
+    return counts
 
 
 # ── Endpoints ─────────────────────────────────────────────────────────────────
@@ -150,43 +179,62 @@ async def search_jobs(
     employment_type: Optional[str] = Query(None),
     salary_min: Optional[int] = Query(None),
     salary_max: Optional[int] = Query(None),
+    refresh: bool = Query(False, description="Force live fetch from external APIs"),
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
 ) -> Any:
-    """Search jobs with filters and ensure job_providers table is seeded."""
+    """Fetch live jobs from configured providers (Adzuna, Remotive, Arbeitnow) and query DB."""
+    from app.models.job import Job
     from app.utils.db_helpers import ensure_default_job_providers
 
     await ensure_default_job_providers(db)
     await db.commit()
 
-    jobs = list(DEMO_JOBS)
+    # Fetch live listings from APIs on page 1, search queries, forced refresh, or empty DB
+    existing_live_count = len(
+        (
+            await db.execute(
+                select(Job.id).where(Job.provider != "demo", Job.is_active.is_(True)).limit(5)
+            )
+        ).scalars().all()
+    )
+    if refresh or existing_live_count < 5 or (page == 1 and (q or location)):
+        await _sync_live_jobs_to_db(
+            db,
+            query=(q or "").strip(),
+            location=(location or "").strip(),
+            limit_per_provider=15,
+        )
 
+    stmt = select(Job).where(Job.provider != "demo", Job.is_active.is_(True))
     if q:
-        q_lower = q.lower()
-        jobs = [
-            j for j in jobs
-            if q_lower in j["title"].lower()
-            or q_lower in j["company"].lower()
-            or any(q_lower in s.lower() for s in j.get("required_skills", []))
-        ]
+        kw = f"%{q.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Job.title.ilike(kw),
+                Job.company.ilike(kw),
+                Job.description.ilike(kw),
+            )
+        )
     if location:
-        loc_lower = location.lower()
-        jobs = [j for j in jobs if loc_lower in j["location"].lower() or j["is_remote"]]
+        loc_kw = f"%{location.strip()}%"
+        stmt = stmt.where(or_(Job.location.ilike(loc_kw), Job.is_remote.is_(True)))
     if work_type:
-        jobs = [j for j in jobs if j["work_type"] == work_type]
+        stmt = stmt.where(Job.work_type == work_type)
     if experience_level:
-        jobs = [j for j in jobs if j["experience_level"] == experience_level]
+        stmt = stmt.where(Job.experience_level == experience_level)
     if employment_type:
-        jobs = [j for j in jobs if j["employment_type"] == employment_type]
+        stmt = stmt.where(Job.employment_type == employment_type)
     if salary_min:
-        jobs = [j for j in jobs if j.get("salary_max", 0) and j["salary_max"] >= salary_min]
+        stmt = stmt.where(Job.salary_max >= salary_min)
     if salary_max:
-        jobs = [j for j in jobs if j.get("salary_min", 0) and j["salary_min"] <= salary_max]
+        stmt = stmt.where(Job.salary_min <= salary_max)
 
-    total = len(jobs)
+    all_matching = (await db.execute(stmt.order_by(desc(Job.posted_at)))).scalars().all()
+    total = len(all_matching)
     skip = (page - 1) * size
-    paginated = jobs[skip : skip + size]
+    paginated = [_serialize_job(j) for j in all_matching[skip : skip + size]]
 
     return {
         "items": paginated,
@@ -194,9 +242,25 @@ async def search_jobs(
         "page": page,
         "size": size,
         "pages": max(1, (total + size - 1) // size),
-        "is_demo": True,
-        "demo_notice": "Showing demo jobs. Connect job APIs (Adzuna/Remotive) via environment variables for live listings.",
+        "is_demo": False,
+        "demo_notice": None,
     }
+
+
+@router.post("/sync")
+async def sync_live_jobs(
+    q: Optional[str] = Query(None),
+    location: Optional[str] = Query(None),
+    current_user=Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """Manually trigger live job sync across Adzuna, Remotive, and Arbeitnow."""
+    from app.utils.db_helpers import ensure_default_job_providers
+
+    await ensure_default_job_providers(db)
+    await db.commit()
+    counts = await _sync_live_jobs_to_db(db, query=q or "", location=location or "", limit_per_provider=20)
+    return {"synced": counts, "total_fetched": sum(counts.values())}
 
 
 @router.get("/providers")
@@ -204,7 +268,7 @@ async def list_job_providers(
     current_user=Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ) -> Any:
-    """List configured job API providers from `job_providers`."""
+    """List configured live job API providers from `job_providers`."""
     from app.utils.db_helpers import ensure_default_job_providers
 
     providers = await ensure_default_job_providers(db)
@@ -263,37 +327,13 @@ async def list_job_matches(
 
 @router.get("/{job_id}")
 async def get_job(job_id: str, db: AsyncSession = Depends(get_db)) -> Any:
-    """Get a single job by ID."""
+    """Get a single live job by ID from DB."""
     from app.utils.db_helpers import ensure_job_record
 
-    demo = next((j for j in DEMO_JOBS if j["id"] == job_id), None)
-    if demo:
-        return demo
     job = await ensure_job_record(db, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    return {
-        "id": str(job.id),
-        "external_id": job.external_id,
-        "provider": job.provider,
-        "title": job.title,
-        "company": job.company,
-        "company_logo_url": job.company_logo_url,
-        "location": job.location,
-        "is_remote": job.is_remote,
-        "work_type": job.work_type,
-        "employment_type": job.employment_type,
-        "experience_level": job.experience_level,
-        "salary_min": job.salary_min,
-        "salary_max": job.salary_max,
-        "salary_currency": job.salary_currency,
-        "description": job.description,
-        "required_skills": list(job.required_skills or []),
-        "preferred_skills": list(job.preferred_skills or []),
-        "application_url": job.application_url,
-        "posted_at": str(job.posted_at),
-        "is_active": job.is_active,
-    }
+    return _serialize_job(job)
 
 
 class MatchRequest(BaseModel):
@@ -377,7 +417,6 @@ async def match_job(
         "Add measurable metrics to recent projects or internships",
     ]
 
-    # Persist into `job_matches` when user has a resume
     if resume:
         existing_match = (
             await db.execute(
@@ -434,7 +473,7 @@ async def match_job(
         "missing_skills": missing,
         "explanation": explanation,
         "recommendations": recommendations,
-        "is_demo": job.provider == "demo",
+        "is_demo": False,
     }
 
 

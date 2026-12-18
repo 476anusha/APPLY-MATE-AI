@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     SUPABASE_STORAGE_BUCKET: str = "applymate-files"
     ADZUNA_APP_ID: str = ""
     ADZUNA_API_KEY: str = ""
+    ADZUNA_COUNTRY: str = "us"
     REMOTIVE_API_URL: str = "https://remotive.com/api/remote-jobs"
     ARBEITNOW_API_URL: str = "https://www.arbeitnow.com/api/job-board-api"
     FRONTEND_URL: str = "http://localhost:5173"

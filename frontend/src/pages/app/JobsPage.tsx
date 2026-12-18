@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
-import { Search, Filter, MapPin, Clock, Briefcase, Heart, ExternalLink, WifiOff, Database, Target } from 'lucide-react'
+import { Search, Filter, MapPin, Clock, Briefcase, Heart, ExternalLink, Database, Target, RefreshCw } from 'lucide-react'
 import { jobService } from '@/services/job.service'
 import { savedJobService } from '@/services/saved-job.service'
 import { useDebounce } from '@/hooks/useDebounce'
@@ -49,15 +49,35 @@ export default function JobsPage() {
     },
   })
 
+  const syncMutation = useMutation({
+    mutationFn: () => jobService.syncJobs(debouncedQ || undefined),
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ['jobs'] })
+      qc.invalidateQueries({ queryKey: ['job-providers'] })
+      toast.success(`Synced ${res.total_fetched} live jobs from active providers`)
+    },
+    onError: () => toast.error('Could not sync live jobs right now'),
+  })
+
   const toggleWorkType = (v: string) =>
     setWorkType(prev => prev.includes(v) ? prev.filter(x => x !== v) : [...prev, v])
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold text-white">Discover Jobs</h1>
-        <p className="text-slate-400 text-sm mt-1">Find your perfect role from curated opportunities</p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-white">Discover Live Jobs</h1>
+          <p className="text-slate-400 text-sm mt-1">Real-time opportunities synced from Remotive, Arbeitnow & Adzuna</p>
+        </div>
+        <button
+          onClick={() => syncMutation.mutate()}
+          disabled={syncMutation.isPending}
+          className="inline-flex items-center gap-2 self-start sm:self-auto px-4 py-2 rounded-xl bg-purple-600/20 hover:bg-purple-600/30 border border-purple-500/30 text-purple-200 text-xs font-semibold transition-colors disabled:opacity-50"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${syncMutation.isPending ? 'animate-spin' : ''}`} />
+          {syncMutation.isPending ? 'Syncing Live Jobs...' : 'Refresh Live Jobs'}
+        </button>
       </div>
 
       {/* Search + Filter bar */}
@@ -150,14 +170,6 @@ export default function JobsPage() {
         </div>
       )}
 
-      {/* Demo notice */}
-      {data?.is_demo && (
-        <div className="flex items-center gap-2 px-4 py-2.5 bg-blue-900/20 border border-blue-800/30 rounded-lg text-xs text-blue-300">
-          <WifiOff className="w-4 h-4 flex-shrink-0" />
-          <span>{data.demo_notice}</span>
-        </div>
-      )}
-
       {/* Results info */}
       {!isLoading && data && (
         <p className="text-sm text-slate-400">{data.total} job{data.total !== 1 ? 's' : ''} found</p>
@@ -226,6 +238,9 @@ function JobCard({ job, savedMatchScore, onSave, onView }: { job: Job; savedMatc
         </span>
         <span className="text-xs px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-400">{job.experience_level}</span>
         <span className="text-xs px-2 py-0.5 rounded-full bg-slate-700 text-slate-400">{job.employment_type}</span>
+        {job.provider && job.provider !== 'demo' && (
+          <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 capitalize">{job.provider}</span>
+        )}
       </div>
       <div className="flex items-center gap-3 text-xs text-slate-400">
         <span className="flex items-center gap-1"><MapPin className="w-3 h-3" />{job.location}</span>

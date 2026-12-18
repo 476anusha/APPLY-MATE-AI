@@ -63,10 +63,9 @@ DEFAULT_PLANS_DATA = [
 ]
 
 DEFAULT_JOB_PROVIDERS = [
-    {"name": "demo", "base_url": "internal://demo-jobs", "is_active": True, "sync_interval_minutes": 1440},
-    {"name": "remotive", "base_url": "https://remotive.com/api/remote-jobs", "is_active": True, "sync_interval_minutes": 60},
-    {"name": "arbeitnow", "base_url": "https://www.arbeitnow.com/api/job-board-api", "is_active": True, "sync_interval_minutes": 60},
-    {"name": "adzuna", "base_url": "https://api.adzuna.com/v1/api/jobs", "is_active": False, "sync_interval_minutes": 120},
+    {"name": "remotive", "base_url": "https://remotive.com/api/remote-jobs", "is_active": True, "sync_interval_minutes": 30},
+    {"name": "arbeitnow", "base_url": "https://www.arbeitnow.com/api/job-board-api", "is_active": True, "sync_interval_minutes": 30},
+    {"name": "adzuna", "base_url": "https://api.adzuna.com/v1/api/jobs", "is_active": False, "sync_interval_minutes": 60},
 ]
 
 
@@ -234,70 +233,51 @@ async def get_or_create_user_subscription(db: AsyncSession, user_id: str) -> tup
 
 
 async def ensure_default_job_providers(db: AsyncSession) -> List[Any]:
-    """Seed `job_providers` table with default sources if absent."""
+    """Seed real job API providers (`remotive`, `arbeitnow`, `adzuna`) and reflect live env config."""
+    from app.core.config import settings
     from app.models.job_provider import JobProvider
+
+    adzuna_enabled = bool((settings.ADZUNA_APP_ID or "").strip() and (settings.ADZUNA_API_KEY or "").strip())
 
     res = await db.execute(select(JobProvider))
     existing = {p.name: p for p in res.scalars().all()}
-    created = False
+
+    # Remove legacy demo provider entry if present from earlier seeding
+    if "demo" in existing:
+        await db.delete(existing.pop("demo"))
+        await db.flush()
+
     for item in DEFAULT_JOB_PROVIDERS:
+        active_flag = adzuna_enabled if item["name"] == "adzuna" else item["is_active"]
+        base_url = (
+            settings.REMOTIVE_API_URL if item["name"] == "remotive"
+            else settings.ARBEITNOW_API_URL if item["name"] == "arbeitnow"
+            else item["base_url"]
+        )
         if item["name"] not in existing:
             prov = JobProvider(
                 id=str(uuid.uuid4()),
                 name=item["name"],
-                base_url=item["base_url"],
-                is_active=item["is_active"],
+                base_url=base_url,
+                is_active=active_flag,
                 sync_interval_minutes=item["sync_interval_minutes"],
-                last_sync_at=datetime.now(timezone.utc),
+                last_sync_at=datetime.now(timezone.utc) if active_flag else None,
             )
             db.add(prov)
             existing[item["name"]] = prov
-            created = True
-    if created:
-        await db.flush()
+        else:
+            existing[item["name"]].is_active = active_flag
+            existing[item["name"]].base_url = base_url
+    await db.flush()
     return list(existing.values())
 
 
 async def ensure_job_record(db: AsyncSession, job_id: str) -> Optional[Any]:
-    """Fetch a `Job` row by ID, or materialize from `DEMO_JOBS` if it matches a demo ID."""
-    from app.api.v1.endpoints.jobs import DEMO_JOBS
+    """Fetch a `Job` row from the database by ID."""
     from app.models.job import Job
 
     res = await db.execute(select(Job).where(Job.id == str(job_id)))
-    job = res.scalar_one_or_none()
-    if job is not None:
-        return job
-
-    demo = next((j for j in DEMO_JOBS if j["id"] == str(job_id)), None)
-    if not demo:
-        return None
-
-    posted_str = str(demo.get("posted_at") or "2026-11-01T00:00:00Z").replace("Z", "+00:00")
-    job = Job(
-        id=demo["id"],
-        external_id=demo.get("external_id", demo["id"]),
-        provider=demo.get("provider", "demo"),
-        title=demo["title"],
-        company=demo["company"],
-        company_logo_url=demo.get("company_logo_url"),
-        location=demo["location"],
-        is_remote=demo.get("is_remote", False),
-        work_type=demo.get("work_type", "remote"),
-        employment_type=demo.get("employment_type", "full-time"),
-        experience_level=demo.get("experience_level", "entry"),
-        salary_min=demo.get("salary_min"),
-        salary_max=demo.get("salary_max"),
-        salary_currency=demo.get("salary_currency", "INR"),
-        description=demo.get("description", ""),
-        preferred_skills=demo.get("preferred_skills", []),
-        required_skills=demo.get("required_skills", []),
-        application_url=demo.get("application_url", "https://example.com"),
-        posted_at=datetime.fromisoformat(posted_str),
-        is_active=True,
-    )
-    db.add(job)
-    await db.flush()
-    return job
+    return res.scalar_one_or_none()
 
 
 async def record_agent_task(

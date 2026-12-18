@@ -97,6 +97,21 @@ async def mark_all_read(
     return {"marked_read": len(notifs)}
 
 
+@router.delete("/clear", status_code=status.HTTP_204_NO_CONTENT)
+async def clear_all_notifications(
+    current_user=Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    from app.models.notification import Notification
+
+    result = await db.execute(
+        select(Notification).where(Notification.user_id == str(current_user.id))
+    )
+    for n in result.scalars().all():
+        await db.delete(n)
+    await db.commit()
+
+
 @router.delete("/{notif_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_notification(
     notif_id: str,

@@ -1,22 +1,32 @@
-"""Adzuna API job provider (requires ADZUNA_APP_ID and ADZUNA_API_KEY)."""
+"""Adzuna API job provider (live listings via ADZUNA_APP_ID & ADZUNA_API_KEY)."""
 import logging
 import os
 from datetime import datetime, timezone
 from typing import Any
 import httpx
 
-from app.integrations.job_providers.base import BaseJobProvider
+from app.core.config import settings
+from app.integrations.job_providers.base import (
+    BaseJobProvider,
+    clean_job_html,
+    extract_job_skills,
+    infer_experience_level,
+)
 
 logger = logging.getLogger(__name__)
 
 
 class AdzunaJobProvider(BaseJobProvider):
     provider_name = "adzuna"
-    BASE_URL = "https://api.adzuna.com/v1/api/jobs/us/search/1"
 
     def __init__(self):
-        self.app_id = os.getenv("ADZUNA_APP_ID", "").strip()
-        self.app_key = os.getenv("ADZUNA_API_KEY", "").strip()
+        self.app_id = (settings.ADZUNA_APP_ID or os.getenv("ADZUNA_APP_ID", "")).strip()
+        self.app_key = (settings.ADZUNA_API_KEY or os.getenv("ADZUNA_API_KEY", "")).strip()
+        self.country = (settings.ADZUNA_COUNTRY or os.getenv("ADZUNA_COUNTRY", "us")).strip().lower() or "us"
+
+    @property
+    def is_configured(self) -> bool:
+        return bool(self.app_id and self.app_key)
 
     async def fetch_jobs(
         self,
@@ -25,33 +35,34 @@ class AdzunaJobProvider(BaseJobProvider):
         limit: int = 20,
         **kwargs: Any,
     ) -> list[dict[str, Any]]:
-        """Fetch jobs from Adzuna API, or return empty list if API keys are not configured."""
-        if not self.app_id or not self.app_key:
-            logger.info("Adzuna API credentials not configured; skipping Adzuna job search.")
+        """Fetch live jobs from Adzuna API when env credentials are present."""
+        if not self.is_configured:
             return []
 
+        base_url = f"https://api.adzuna.com/v1/api/jobs/{self.country}/search/1"
         params: dict[str, Any] = {
             "app_id": self.app_id,
             "app_key": self.app_key,
             "results_per_page": min(limit, 50),
+            "what": query or "software developer",
             "content-type": "application/json",
         }
-        if query:
-            params["what"] = query
         if location:
             params["where"] = location
 
+        currency_map = {"in": "INR", "gb": "GBP", "uk": "GBP", "de": "EUR", "fr": "EUR", "nl": "EUR"}
+        currency = currency_map.get(self.country, "USD")
+
         jobs: list[dict[str, Any]] = []
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.get(self.BASE_URL, params=params)
+            async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+                resp = await client.get(base_url, params=params)
                 if resp.status_code != 200:
-                    logger.warning(f"Adzuna API returned HTTP {resp.status_code}: {resp.text}")
+                    logger.warning("Adzuna API returned HTTP %s: %s", resp.status_code, resp.text[:200])
                     return []
 
                 data = resp.json()
-                results = data.get("results", [])
-                for item in results:
+                for item in data.get("results", []):
                     ext_id = str(item.get("id"))
                     created_raw = item.get("created")
                     posted_at = datetime.now(timezone.utc)
@@ -61,38 +72,41 @@ class AdzunaJobProvider(BaseJobProvider):
                         except Exception:
                             pass
 
-                    company_info = item.get("company") or {}
-                    company_name = company_info.get("display_name") or "Hiring Company"
-                    loc_info = item.get("location") or {}
-                    loc_display = loc_info.get("display_name") or "United States"
+                    title = clean_job_html(item.get("title") or "Software Engineer")
+                    company = (item.get("company") or {}).get("display_name") or "Hiring Company"
+                    loc_display = (item.get("location") or {}).get("display_name") or self.country.upper()
+                    plain_desc = clean_job_html(item.get("description") or "")
 
                     sal_min = item.get("salary_min")
                     sal_max = item.get("salary_max")
+                    is_remote = "remote" in title.lower() or "remote" in loc_display.lower()
+                    contract_time = (item.get("contract_time") or "").lower()
+                    emp_type = "part-time" if "part" in contract_time else "full-time"
+                    skills = extract_job_skills(f"{title}\n{plain_desc}")
 
-                    normalized: dict[str, Any] = {
+                    jobs.append({
                         "external_id": ext_id,
                         "provider": self.provider_name,
-                        "title": item.get("title") or "Software Engineer",
-                        "company": company_name,
+                        "title": title,
+                        "company": company,
                         "company_logo_url": None,
                         "location": loc_display,
-                        "is_remote": "remote" in (item.get("title") or "").lower() or "remote" in loc_display.lower(),
-                        "work_type": "remote" if "remote" in loc_display.lower() else "onsite",
-                        "employment_type": "full-time",
-                        "experience_level": "mid",
+                        "is_remote": is_remote,
+                        "work_type": "remote" if is_remote else "onsite",
+                        "employment_type": emp_type,
+                        "experience_level": infer_experience_level(title, plain_desc),
                         "salary_min": int(sal_min) if sal_min else None,
                         "salary_max": int(sal_max) if sal_max else None,
-                        "salary_currency": "USD",
-                        "description": item.get("description") or "",
-                        "requirements": [],
-                        "required_skills": [],
+                        "salary_currency": currency,
+                        "description": plain_desc or "View full role details via the Apply link.",
+                        "requirements": skills,
+                        "required_skills": skills,
                         "preferred_skills": [],
                         "application_url": item.get("redirect_url") or "",
                         "posted_at": posted_at,
                         "is_active": True,
-                    }
-                    jobs.append(normalized)
+                    })
         except Exception as e:
-            logger.error(f"Error fetching jobs from Adzuna: {e}")
+            logger.error("Error fetching jobs from Adzuna: %s", e)
 
         return jobs
