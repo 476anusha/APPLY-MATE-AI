@@ -1,9 +1,11 @@
 import { useState, useRef, useEffect } from 'react'
-import { useQuery, useMutation } from '@tanstack/react-query'
-import { Bot, Send, Plus, Loader2, Briefcase, FileText, Sparkles, MessageSquare } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { Bot, Send, Plus, Loader2, Briefcase, FileText, Sparkles, MessageSquare, Trash2, CheckCircle2, Clock } from 'lucide-react'
 import { aiService } from '@/services/ai.service'
 import { formatRelativeDate } from '@/utils/formatters'
 import type { AIConversation, AIMessage } from '@/types'
+import toast from '@/utils/toast'
 
 const SUGGESTED_PROMPTS = [
   'Find Python developer jobs for freshers',
@@ -15,16 +17,54 @@ const SUGGESTED_PROMPTS = [
 ]
 
 export default function AgentPage() {
+  const [searchParams] = useSearchParams()
+  const queryClient = useQueryClient()
   const [activeConvId, setActiveConvId] = useState<string | null>(null)
   const [messages, setMessages] = useState<AIMessage[]>([])
   const [input, setInput] = useState('')
   const [isSending, setIsSending] = useState(false)
+  const [rightTab, setRightTab] = useState<'actions' | 'docs' | 'tasks'>('actions')
   const bottomRef = useRef<HTMLDivElement>(null)
 
   const { data: conversations, refetch: refetchConvs } = useQuery({
     queryKey: ['ai-conversations'],
     queryFn: aiService.getConversations,
   })
+
+  const { data: coverLetters = [] } = useQuery({
+    queryKey: ['cover-letters'],
+    queryFn: aiService.getCoverLetters,
+  })
+
+  const { data: documents = [] } = useQuery({
+    queryKey: ['documents'],
+    queryFn: aiService.getDocuments,
+  })
+
+  const { data: tasks = [] } = useQuery({
+    queryKey: ['agent-tasks'],
+    queryFn: aiService.getTasks,
+  })
+
+  const deleteCoverMutation = useMutation({
+    mutationFn: (id: string) => aiService.deleteCoverLetter(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['cover-letters'] })
+      toast.success('Cover letter removed')
+    },
+  })
+
+  useEffect(() => {
+    const action = searchParams.get('action')
+    const jobId = searchParams.get('jobId')
+    if (action && jobId) {
+      setInput(
+        action === 'cover-letter'
+          ? `Write a tailored cover letter for job ${jobId}`
+          : `Help me tailor my resume for job ${jobId}`
+      )
+    }
+  }, [searchParams])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -164,29 +204,136 @@ export default function AgentPage() {
         </div>
       </div>
 
-      {/* Right panel — context */}
-      <div className="w-56 flex-shrink-0 border-l border-slate-800 hidden lg:flex flex-col bg-slate-900/50 p-4 gap-4">
-        <div>
-          <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Quick Actions</p>
-          <div className="space-y-1.5">
-            {[
-              { icon: <FileText className="w-3.5 h-3.5" />, label: 'Analyze Resume', prompt: 'Analyze my resume and give me improvement suggestions' },
-              { icon: <Briefcase className="w-3.5 h-3.5" />, label: 'Find Jobs', prompt: 'Find the best software developer jobs matching my skills' },
-              { icon: <MessageSquare className="w-3.5 h-3.5" />, label: 'Interview Prep', prompt: 'Help me prepare for a software engineering interview' },
-            ].map(a => (
-              <button key={a.label} onClick={() => sendMessage(a.prompt)} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs transition-colors text-left">
-                {a.icon} {a.label}
-              </button>
-            ))}
-          </div>
+      {/* Right panel — context, docs & agent tasks */}
+      <div className="w-72 flex-shrink-0 border-l border-slate-800 hidden lg:flex flex-col bg-slate-900/50">
+        <div className="flex border-b border-slate-800 p-2 gap-1">
+          {([
+            { id: 'actions', label: 'Actions' },
+            { id: 'docs', label: `Docs (${coverLetters.length + documents.length})` },
+            { id: 'tasks', label: `Tasks (${tasks.length})` },
+          ] as const).map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setRightTab(t.id)}
+              className={`flex-1 py-1.5 rounded-lg text-[11px] font-medium transition-colors ${
+                rightTab === t.id ? 'bg-purple-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
-        <div>
-          <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Tips</p>
-          <ul className="space-y-1.5 text-xs text-slate-500">
-            <li>• Upload a resume for personalized advice</li>
-            <li>• Add Gemini API key for full AI power</li>
-            <li>• Ask me to track applications</li>
-          </ul>
+
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {rightTab === 'actions' && (
+            <>
+              <div>
+                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Quick Actions</p>
+                <div className="space-y-1.5">
+                  {[
+                    { icon: <FileText className="w-3.5 h-3.5" />, label: 'Analyze Resume', prompt: 'Analyze my resume and give me improvement suggestions' },
+                    { icon: <Briefcase className="w-3.5 h-3.5" />, label: 'Find Jobs', prompt: 'Find the best software developer jobs matching my skills' },
+                    { icon: <MessageSquare className="w-3.5 h-3.5" />, label: 'Interview Prep', prompt: 'Help me prepare for a software engineering interview' },
+                  ].map(a => (
+                    <button key={a.label} onClick={() => sendMessage(a.prompt)} className="w-full flex items-center gap-2 px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs transition-colors text-left">
+                      {a.icon} {a.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Tips</p>
+                <ul className="space-y-1.5 text-xs text-slate-500">
+                  <li>• Upload a resume for personalized advice</li>
+                  <li>• Generate cover letters & tailored resumes from any Job page</li>
+                  <li>• View all generated artifacts in the Docs & Tasks tabs</li>
+                </ul>
+              </div>
+            </>
+          )}
+
+          {rightTab === 'docs' && (
+            <div className="space-y-4">
+              <div>
+                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Saved Cover Letters</p>
+                {coverLetters.length === 0 ? (
+                  <p className="text-xs text-slate-500">No cover letters yet. Generate one from any Job Details page.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {coverLetters.map((cl) => (
+                      <div key={cl.id} className="rounded-lg border border-slate-800 bg-slate-800/50 p-2.5 space-y-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-xs font-medium text-white leading-snug">{cl.title}</p>
+                          <button
+                            onClick={() => deleteCoverMutation.mutate(cl.id)}
+                            className="text-slate-500 hover:text-red-400 shrink-0"
+                            title="Delete cover letter"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-slate-400 line-clamp-3">{cl.content}</p>
+                        <button
+                          onClick={() => {
+                            navigator.clipboard.writeText(cl.content)
+                            toast.success('Copied cover letter!')
+                          }}
+                          className="text-[10px] text-purple-400 hover:text-purple-300"
+                        >
+                          Copy text
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">Generated Documents</p>
+                {documents.length === 0 ? (
+                  <p className="text-xs text-slate-500">No AI documents generated yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {documents.map((doc) => (
+                      <div key={doc.id} className="rounded-lg border border-slate-800 bg-slate-800/40 p-2.5">
+                        <div className="flex items-center justify-between gap-1">
+                          <p className="text-xs font-medium text-slate-200 truncate">{doc.title}</p>
+                          <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300">
+                            {doc.doc_type.replace('_', ' ')}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-slate-500 mt-1">{formatRelativeDate(doc.created_at)}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {rightTab === 'tasks' && (
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">AI Agent Task History</p>
+              {tasks.length === 0 ? (
+                <p className="text-xs text-slate-500">No AI tasks executed yet.</p>
+              ) : (
+                tasks.map((task) => (
+                  <div key={task.id} className="rounded-lg border border-slate-800 bg-slate-800/40 p-2.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-white capitalize">
+                        {task.task_type.replace(/_/g, ' ')}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400">
+                        {task.status === 'completed' ? <CheckCircle2 className="w-3 h-3" /> : <Clock className="w-3 h-3" />}
+                        {task.status}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-500">{formatRelativeDate(task.created_at)}</p>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

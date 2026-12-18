@@ -13,11 +13,58 @@ export interface CoverLetterResponse {
 }
 
 export interface TailorResumeResponse {
+  id?: string
+  version_name?: string
+  target_job_id?: string
   tailored_resume: Record<string, unknown>
   diff_summary: string[]
   match_score_before: number
   match_score_after: number
   suggestions: string[]
+}
+
+export interface SavedCoverLetterItem {
+  id: string
+  job_id?: string | null
+  title: string
+  content: string
+  tone: string
+  job_title?: string | null
+  company?: string | null
+  created_at: string
+}
+
+export interface ResumeVersionItem {
+  id: string
+  resume_id: string
+  target_job_id?: string | null
+  version_name: string
+  tailored_content: Record<string, unknown>
+  match_score_before: number
+  match_score_after: number
+  diff_summary: string[]
+  created_at: string
+}
+
+export interface GeneratedDocumentItem {
+  id: string
+  doc_type: string
+  title: string
+  content: string
+  format: string
+  job_id?: string | null
+  created_at: string
+}
+
+export interface AgentTaskItem {
+  id: string
+  task_type: string
+  status: string
+  input_data?: Record<string, unknown> | null
+  output_data?: Record<string, unknown> | null
+  error_message?: string | null
+  created_at: string
+  completed_at?: string | null
 }
 
 export interface InterviewPrepResponse {
@@ -88,6 +135,34 @@ export const aiService = {
 
   async getInterviewPrep(jobId: string): Promise<InterviewPrepResponse> {
     const response = await api.post<InterviewPrepResponse>(`/ai/interview-prep/${jobId}`)
+    return response.data
+  },
+
+  async getCoverLetters(): Promise<SavedCoverLetterItem[]> {
+    const response = await api.get<SavedCoverLetterItem[]>('/ai/cover-letters')
+    return response.data
+  },
+
+  async deleteCoverLetter(id: string): Promise<void> {
+    await api.delete(`/ai/cover-letters/${id}`)
+  },
+
+  async getResumeVersions(): Promise<ResumeVersionItem[]> {
+    const response = await api.get<ResumeVersionItem[]>('/ai/resume-versions')
+    return response.data
+  },
+
+  async deleteResumeVersion(id: string): Promise<void> {
+    await api.delete(`/ai/resume-versions/${id}`)
+  },
+
+  async getDocuments(): Promise<GeneratedDocumentItem[]> {
+    const response = await api.get<GeneratedDocumentItem[]>('/ai/documents')
+    return response.data
+  },
+
+  async getTasks(): Promise<AgentTaskItem[]> {
+    const response = await api.get<AgentTaskItem[]>('/ai/tasks')
     return response.data
   },
 }

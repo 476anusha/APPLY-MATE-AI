@@ -126,6 +126,15 @@ async def create_application(
         salary_offered=req.salary_offered,
     )
     db.add(app_obj)
+    from app.utils.db_helpers import create_notification
+    await create_notification(
+        db,
+        user_id=str(current_user.id),
+        notif_type="application",
+        title=f"Application Tracked: {req.company}",
+        message=f"Added {req.job_title} at {req.company} ({req.status}) to your tracker.",
+        action_url="/app/tracker",
+    )
     await db.commit()
     await db.refresh(app_obj)
     return _serialize_app(app_obj)
@@ -170,6 +179,17 @@ async def update_status(
         raise HTTPException(status_code=400, detail="Invalid status")
     app_obj = await _get_app_or_404(app_id, str(current_user.id), db)
     app_obj.status = req.status
+    if req.status in ("Interview Scheduled", "Offer Received", "Assessment"):
+        from app.utils.db_helpers import create_notification
+        ntype = "interview_reminder" if "Interview" in req.status else "application"
+        await create_notification(
+            db,
+            user_id=str(current_user.id),
+            notif_type=ntype,
+            title=f"{req.status}: {app_obj.company}",
+            message=f"Your {app_obj.job_title} application at {app_obj.company} moved to {req.status}.",
+            action_url="/app/tracker",
+        )
     await db.commit()
     return {"id": str(app_obj.id), "status": app_obj.status}
 

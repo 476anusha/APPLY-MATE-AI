@@ -57,6 +57,11 @@ export const applicationService = {
     return response.data
   },
 
+  async getNotes(applicationId: string): Promise<ApplicationNote[]> {
+    const response = await api.get<ApplicationNote[]>(`/applications/${applicationId}/notes`)
+    return response.data
+  },
+
   async addNote(applicationId: string, content: string): Promise<ApplicationNote> {
     const response = await api.post<ApplicationNote>(`/applications/${applicationId}/notes`, {
       content,

@@ -166,6 +166,15 @@ async def save_job(
         category=req.category,
     )
     db.add(saved)
+    from app.utils.db_helpers import create_notification
+    await create_notification(
+        db,
+        user_id=str(current_user.id),
+        notif_type="job_match",
+        title=f"Job Saved: {job.title}",
+        message=f"Bookmarked {job.title} at {job.company} to your Saved Jobs.",
+        action_url="/app/saved",
+    )
     await db.commit()
     await db.refresh(saved)
 

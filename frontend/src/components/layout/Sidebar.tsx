@@ -1,4 +1,5 @@
 import { NavLink } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
 import {
   LayoutDashboard,
   FileText,
@@ -8,12 +9,15 @@ import {
   Bookmark,
   MessageSquare,
   BarChart3,
+  Bell,
   Settings,
   Sparkles,
   X,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
+import { notificationService } from '@/services/notification.service'
+import { subscriptionService } from '@/services/subscription.service'
 
 interface SidebarProps {
   isOpen?: boolean
@@ -29,10 +33,32 @@ const navItems = [
   { name: 'Saved Jobs', to: '/app/saved', icon: Bookmark },
   { name: 'Interview Prep', to: '/app/interview', icon: MessageSquare },
   { name: 'Analytics', to: '/app/analytics', icon: BarChart3 },
+  { name: 'Notifications', to: '/app/notifications', icon: Bell },
   { name: 'Settings', to: '/app/settings', icon: Settings },
 ]
 
 export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
+  const { data: notifications = [] } = useQuery({
+    queryKey: ['notifications'],
+    queryFn: () => notificationService.getNotifications(false),
+    staleTime: 30000,
+  })
+
+  const { data: subscription } = useQuery({
+    queryKey: ['my-subscription'],
+    queryFn: () => subscriptionService.getMySubscription(),
+    staleTime: 60000,
+  })
+
+  const unreadCount = notifications.filter((n) => !n.is_read).length
+  const planName = subscription?.plan?.name || 'Free Tier'
+  const analysisLimit = subscription?.plan?.limits?.ai_analyses ?? 5
+  const analysisUsed = subscription?.usage?.ai_analyses ?? 0
+  const remainingText =
+    analysisLimit < 0
+      ? `${analysisUsed} AI analyses used (Unlimited)`
+      : `${Math.max(0, analysisLimit - analysisUsed)} of ${analysisLimit} AI analyses remaining this month.`
+  const isPaid = subscription?.plan?.slug && subscription.plan.slug !== 'free'
   return (
     <>
       {/* Mobile backdrop */}
@@ -107,12 +133,12 @@ export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
                       />
                       <span>{item.name}</span>
                     </div>
-                    {item.badge && (
+                    {(item.name === 'Notifications' ? (unreadCount > 0 ? String(unreadCount) : null) : item.badge) && (
                       <Badge
                         variant="default"
                         className="bg-purple-500/20 text-purple-300 border-purple-500/30 text-[10px] px-1.5 py-0"
                       >
-                        {item.badge}
+                        {item.name === 'Notifications' ? unreadCount : item.badge}
                       </Badge>
                     )}
                   </>
@@ -126,19 +152,19 @@ export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
         <div className="p-4 border-t border-slate-800/60">
           <div className="rounded-xl border border-purple-500/20 bg-gradient-to-br from-purple-900/30 via-slate-900/60 to-indigo-900/20 p-3.5 backdrop-blur-sm">
             <div className="flex items-center justify-between mb-1.5">
-              <span className="text-xs font-semibold text-purple-300">Free Tier</span>
-              <Badge variant="outline" className="border-purple-500/30 text-[10px] text-purple-400 px-1.5 py-0">
-                Active
+              <span className="text-xs font-semibold text-purple-300">{planName}</span>
+              <Badge variant="outline" className="border-purple-500/30 text-[10px] text-purple-400 px-1.5 py-0 capitalize">
+                {subscription?.status || 'active'}
               </Badge>
             </div>
             <p className="text-[11px] text-slate-400 mb-2.5">
-              5 AI analyses remaining this month.
+              {remainingText}
             </p>
             <NavLink
               to="/app/settings?tab=subscription"
               className="block w-full text-center rounded-lg bg-purple-600/20 hover:bg-purple-600/30 text-purple-300 border border-purple-500/30 py-1.5 text-xs font-medium transition-colors"
             >
-              Upgrade to Pro
+              {isPaid ? 'Manage Plan' : 'Upgrade to Pro'}
             </NavLink>
           </div>
         </div>

@@ -21,6 +21,7 @@ const SavedJobsPage = lazy(() => import('@/pages/app/SavedJobsPage'))
 const InterviewPage = lazy(() => import('@/pages/app/InterviewPage'))
 const AnalyticsPage = lazy(() => import('@/pages/app/AnalyticsPage'))
 const SettingsPage = lazy(() => import('@/pages/app/SettingsPage'))
+const NotificationsPage = lazy(() => import('@/pages/app/NotificationsPage'))
 
 const PageLoader = () => (
   <div className="flex h-screen w-full items-center justify-center bg-slate-950">
@@ -53,6 +54,7 @@ export default function App() {
           <Route path="saved" element={<SavedJobsPage />} />
           <Route path="interview" element={<InterviewPage />} />
           <Route path="analytics" element={<AnalyticsPage />} />
+          <Route path="notifications" element={<NotificationsPage />} />
           <Route path="settings" element={<SettingsPage />} />
         </Route>
 

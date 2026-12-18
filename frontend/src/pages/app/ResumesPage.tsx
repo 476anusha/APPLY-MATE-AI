@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Resume, ResumeAnalysisResponse } from '../../types';
 import { resumeService } from '../../services/resume.service';
+import { aiService, ResumeVersionItem } from '../../services/ai.service';
 import { PageHeader } from '../../components/shared/PageHeader';
 import { ConfirmDialog } from '../../components/shared/ConfirmDialog';
 import { ResumeCard } from '../../components/resume/ResumeCard';
@@ -15,6 +16,8 @@ import {
   AlertCircle,
   FileCheck,
   CheckCircle,
+  Wand2,
+  Trash2,
 } from 'lucide-react';
 
 // Sample fallback resumes if backend has no records yet
@@ -172,14 +175,21 @@ export const ResumesPage: React.FC = () => {
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [resumeToDelete, setResumeToDelete] = useState<Resume | null>(null);
   const [successToast, setSuccessToast] = useState<string | null>(null);
+  const [tailoredVersions, setTailoredVersions] = useState<ResumeVersionItem[]>([]);
 
-  // Fetch real resumes from backend on mount
+  // Fetch real resumes and tailored versions from backend on mount
   useEffect(() => {
     let mounted = true;
     async function loadResumes() {
       try {
         setIsLoading(true);
-        const data = await resumeService.getResumes();
+        const [data, versions] = await Promise.all([
+          resumeService.getResumes(),
+          aiService.getResumeVersions().catch(() => []),
+        ]);
+        if (mounted && versions) {
+          setTailoredVersions(versions);
+        }
         if (mounted && data && data.length > 0) {
           setResumes(data);
           const initialMap: Record<string, ResumeAnalysisResponse> = {};
@@ -414,6 +424,54 @@ export const ResumesPage: React.FC = () => {
               isAnalyzing={analyzingId === resume.id}
             />
           ))}
+        </div>
+      )}
+
+      {/* Tailored Resume Versions (resume_versions table) */}
+      {tailoredVersions.length > 0 && (
+        <div className="space-y-4">
+          <div className="flex items-center gap-2">
+            <Wand2 className="w-4 h-4 text-purple-400" />
+            <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+              Tailored Resume Versions ({tailoredVersions.length})
+            </h2>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {tailoredVersions.map((ver) => (
+              <div
+                key={ver.id}
+                className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 space-y-2.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">{ver.version_name}</h3>
+                    <p className="text-xs text-emerald-400 mt-0.5">
+                      Match improved: {Math.round(ver.match_score_before)}% → {Math.round(ver.match_score_after)}%
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await aiService.deleteResumeVersion(ver.id).catch(() => null);
+                      setTailoredVersions((prev) => prev.filter((v) => v.id !== ver.id));
+                      triggerToast('Tailored version deleted.');
+                    }}
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-slate-800"
+                    title="Delete tailored version"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+                {ver.diff_summary?.length > 0 && (
+                  <ul className="space-y-1 text-xs text-slate-400">
+                    {ver.diff_summary.slice(0, 3).map((d, i) => (
+                      <li key={i}>• {d}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

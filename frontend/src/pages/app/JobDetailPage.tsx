@@ -1,16 +1,32 @@
+import { useState, useMemo } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, MapPin, Clock, Briefcase, ExternalLink, Heart, Plus, FileText, Bot, Loader2 } from 'lucide-react'
+import { ArrowLeft, MapPin, Clock, Briefcase, ExternalLink, Heart, Plus, FileText, Bot, Loader2, Target, Sparkles, CheckCircle2, AlertCircle } from 'lucide-react'
 import { jobService } from '@/services/job.service'
 import { savedJobService } from '@/services/saved-job.service'
 import { applicationService } from '@/services/application.service'
+import { resumeService } from '@/services/resume.service'
+import { aiService } from '@/services/ai.service'
+import { CoverLetterModal } from '@/components/shared/CoverLetterModal'
+import { ResumeTailorModal } from '@/components/shared/ResumeTailorModal'
 import { formatSalary, formatRelativeDate } from '@/utils/formatters'
-import type { Job } from '@/types'
+import type { JobMatchResponse } from '@/types'
+import toast from '@/utils/toast'
 
 export default function JobDetailPage() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const qc = useQueryClient()
+
+  const [showCoverModal, setShowCoverModal] = useState(false)
+  const [coverLetterContent, setCoverLetterContent] = useState('')
+  const [isGeneratingCover, setIsGeneratingCover] = useState(false)
+
+  const [showTailorModal, setShowTailorModal] = useState(false)
+  const [tailoredText, setTailoredText] = useState('')
+  const [tailorSuggestions, setTailorSuggestions] = useState<string[]>([])
+  const [isTailoring, setIsTailoring] = useState(false)
+  const [liveMatch, setLiveMatch] = useState<JobMatchResponse | null>(null)
 
   const { data: job, isLoading, isError } = useQuery({
     queryKey: ['job', id],
@@ -18,9 +34,35 @@ export default function JobDetailPage() {
     enabled: !!id,
   })
 
+  const { data: resumes = [] } = useQuery({
+    queryKey: ['resumes'],
+    queryFn: () => resumeService.getResumes(),
+  })
+
+  const { data: savedMatches = [] } = useQuery({
+    queryKey: ['job-matches'],
+    queryFn: () => jobService.getJobMatches(),
+  })
+
+  const primaryResume = useMemo(
+    () => resumes.find((r) => r.is_default) || resumes[0],
+    [resumes]
+  )
+
+  const existingMatch = useMemo(
+    () => savedMatches.find((m) => m.job_id === id),
+    [savedMatches, id]
+  )
+
+  const displayedMatch = liveMatch || existingMatch || null
+
   const saveMutation = useMutation({
     mutationFn: () => savedJobService.saveJob(id!),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['saved-jobs'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['saved-jobs'] })
+      qc.invalidateQueries({ queryKey: ['notifications'] })
+      toast.success('Job saved!')
+    },
   })
 
   const trackMutation = useMutation({
@@ -32,8 +74,78 @@ export default function JobDetailPage() {
         job_id: job!.id,
         status: 'Interested',
       }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['applications'] }); navigate('/app/tracker') },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['applications'] })
+      qc.invalidateQueries({ queryKey: ['notifications'] })
+      toast.success('Added to Application Tracker!')
+      navigate('/app/tracker')
+    },
   })
+
+  const matchMutation = useMutation({
+    mutationFn: () => jobService.matchJob(id!, primaryResume?.id),
+    onSuccess: (res) => {
+      setLiveMatch(res)
+      qc.invalidateQueries({ queryKey: ['job-matches'] })
+      qc.invalidateQueries({ queryKey: ['my-subscription'] })
+      qc.invalidateQueries({ queryKey: ['notifications'] })
+      toast.success(`Job Match calculated: ${Math.round(res.overall_score)}%`)
+    },
+    onError: () => toast.error('Could not compute match score right now'),
+  })
+
+  const handleGenerateCoverLetter = async (tone: string) => {
+    if (!job) return
+    setIsGeneratingCover(true)
+    try {
+      const res = await aiService.generateCoverLetter(
+        job.id,
+        primaryResume?.id,
+        (tone as 'professional' | 'enthusiastic' | 'concise' | 'creative') || 'professional'
+      )
+      setCoverLetterContent(res.content)
+      qc.invalidateQueries({ queryKey: ['cover-letters'] })
+      qc.invalidateQueries({ queryKey: ['documents'] })
+      qc.invalidateQueries({ queryKey: ['agent-tasks'] })
+      qc.invalidateQueries({ queryKey: ['my-subscription'] })
+      qc.invalidateQueries({ queryKey: ['notifications'] })
+      toast.success('Cover letter generated and saved!')
+      return res.content
+    } catch {
+      toast.error('Failed to generate cover letter')
+    } finally {
+      setIsGeneratingCover(false)
+    }
+  }
+
+  const handleTailorResume = async () => {
+    if (!job) return
+    if (!primaryResume) {
+      toast.error('Please upload a resume first on the Resume page')
+      return
+    }
+    setIsTailoring(true)
+    try {
+      const res = await aiService.tailorResume(job.id, primaryResume.id)
+      const tailoredObj = res.tailored_resume as Record<string, any>
+      const summary = tailoredObj?.tailored_summary || ''
+      const bullets = Array.isArray(tailoredObj?.tailored_bullets)
+        ? tailoredObj.tailored_bullets.map((b: string) => `• ${b}`).join('\n')
+        : ''
+      const fullText = [summary, bullets].filter(Boolean).join('\n\nKey Tailored Highlights:\n')
+      setTailoredText(fullText || JSON.stringify(tailoredObj, null, 2))
+      setTailorSuggestions(res.suggestions || res.diff_summary || [])
+      qc.invalidateQueries({ queryKey: ['resume-versions'] })
+      qc.invalidateQueries({ queryKey: ['documents'] })
+      qc.invalidateQueries({ queryKey: ['agent-tasks'] })
+      qc.invalidateQueries({ queryKey: ['notifications'] })
+      toast.success('Tailored resume version created!')
+    } catch {
+      toast.error('Failed to tailor resume')
+    } finally {
+      setIsTailoring(false)
+    }
+  }
 
   if (isLoading) return (
     <div className="flex items-center justify-center min-h-96">
@@ -95,16 +207,24 @@ export default function JobDetailPage() {
             <Plus className="w-4 h-4" /> Add to Tracker
           </button>
           <button
-            onClick={() => navigate(`/app/agent?action=cover-letter&jobId=${job.id}`)}
+            onClick={() => setShowCoverModal(true)}
             className="flex items-center gap-1.5 px-3 py-2 text-sm bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg transition-colors"
           >
             <FileText className="w-4 h-4" /> Cover Letter
           </button>
           <button
-            onClick={() => navigate(`/app/agent?action=tailor&jobId=${job.id}`)}
+            onClick={() => setShowTailorModal(true)}
             className="flex items-center gap-1.5 px-3 py-2 text-sm bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg transition-colors"
           >
             <Bot className="w-4 h-4" /> Tailor Resume
+          </button>
+          <button
+            onClick={() => matchMutation.mutate()}
+            disabled={matchMutation.isPending}
+            className="flex items-center gap-1.5 px-3 py-2 text-sm bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 rounded-lg transition-colors disabled:opacity-50"
+          >
+            {matchMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Target className="w-4 h-4" />}
+            AI Match Score
           </button>
           <a
             href={job.application_url}
@@ -129,6 +249,78 @@ export default function JobDetailPage() {
 
         {/* Sidebar */}
         <div className="space-y-4">
+          {/* AI Match Score Card */}
+          <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-white flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-purple-400" /> AI Match Analysis
+              </h3>
+              {displayedMatch && (
+                <span className="text-base font-bold text-emerald-400">
+                  {Math.round(displayedMatch.overall_score)}%
+                </span>
+              )}
+            </div>
+            {displayedMatch ? (
+              <div className="space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-2 text-slate-300">
+                  <div className="rounded-lg bg-slate-800/70 p-2">
+                    <span className="text-slate-400 block">Skills</span>
+                    <span className="font-semibold text-white">{Math.round(displayedMatch.skill_score)}%</span>
+                  </div>
+                  <div className="rounded-lg bg-slate-800/70 p-2">
+                    <span className="text-slate-400 block">Experience</span>
+                    <span className="font-semibold text-white">{Math.round(displayedMatch.experience_score)}%</span>
+                  </div>
+                </div>
+                {displayedMatch.matched_skills?.length > 0 && (
+                  <div>
+                    <p className="text-emerald-400 font-medium mb-1 flex items-center gap-1">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Matched Skills
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      {displayedMatch.matched_skills.map((s) => (
+                        <span key={s} className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+                          {s}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {displayedMatch.missing_skills?.length > 0 && (
+                  <div>
+                    <p className="text-amber-400 font-medium mb-1 flex items-center gap-1">
+                      <AlertCircle className="w-3.5 h-3.5" /> Gaps to Address
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      {displayedMatch.missing_skills.map((s) => (
+                        <span key={s} className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300">
+                          {s}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {displayedMatch.recommendations?.[0] && (
+                  <p className="text-slate-400 leading-relaxed">{displayedMatch.recommendations[0]}</p>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <p className="text-xs text-slate-400">
+                  Compare this job against {primaryResume ? `"${primaryResume.title}"` : 'your profile & resume'} to see your fit score.
+                </p>
+                <button
+                  onClick={() => matchMutation.mutate()}
+                  disabled={matchMutation.isPending}
+                  className="w-full py-2 text-xs font-medium bg-purple-600 hover:bg-purple-500 text-white rounded-lg transition-colors disabled:opacity-50"
+                >
+                  {matchMutation.isPending ? 'Analyzing Fit...' : 'Run AI Match Score'}
+                </button>
+              </div>
+            )}
+          </div>
+
           {/* Required Skills */}
           {job.required_skills && job.required_skills.length > 0 && (
             <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
@@ -165,6 +357,36 @@ export default function JobDetailPage() {
           </div>
         </div>
       </div>
+
+      <CoverLetterModal
+        isOpen={showCoverModal}
+        onClose={() => setShowCoverModal(false)}
+        jobTitle={job.title}
+        company={job.company}
+        initialContent={coverLetterContent}
+        onGenerate={handleGenerateCoverLetter}
+        onSave={() => {
+          toast.success('Cover letter is saved to your AI Documents library')
+          setShowCoverModal(false)
+        }}
+        isGenerating={isGeneratingCover}
+      />
+
+      <ResumeTailorModal
+        isOpen={showTailorModal}
+        onClose={() => setShowTailorModal(false)}
+        jobTitle={job.title}
+        company={job.company}
+        tailoredResumeText={tailoredText}
+        matchedKeywords={displayedMatch?.matched_skills || job.required_skills}
+        suggestedImprovements={tailorSuggestions.length > 0 ? tailorSuggestions : undefined}
+        isTailoring={isTailoring}
+        onTailor={handleTailorResume}
+        onSaveAsNewVersion={() => {
+          toast.success('Tailored resume version saved under Resumes!')
+          setShowTailorModal(false)
+        }}
+      />
     </div>
   )
 }

@@ -1,13 +1,14 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
-import { Search, Filter, MapPin, Clock, Briefcase, Heart, ExternalLink, Loader2, Wifi, WifiOff } from 'lucide-react'
+import { Search, Filter, MapPin, Clock, Briefcase, Heart, ExternalLink, WifiOff, Database, Target } from 'lucide-react'
 import { jobService } from '@/services/job.service'
 import { savedJobService } from '@/services/saved-job.service'
 import { useDebounce } from '@/hooks/useDebounce'
 import { formatSalary, formatRelativeDate } from '@/utils/formatters'
 import { WORK_TYPES, EXPERIENCE_LEVELS, JOB_TYPES } from '@/utils/constants'
 import type { Job } from '@/types'
+import toast from '@/utils/toast'
 
 export default function JobsPage() {
   const navigate = useNavigate()
@@ -25,9 +26,27 @@ export default function JobsPage() {
     placeholderData: (prev) => prev,
   })
 
+  const { data: providers = [] } = useQuery({
+    queryKey: ['job-providers'],
+    queryFn: () => jobService.getProviders(),
+    staleTime: 60000,
+  })
+
+  const { data: jobMatches = [] } = useQuery({
+    queryKey: ['job-matches'],
+    queryFn: () => jobService.getJobMatches(),
+    staleTime: 30000,
+  })
+
+  const matchScoreByJobId = new Map(jobMatches.map((m) => [m.job_id, m.overall_score]))
+
   const saveMutation = useMutation({
     mutationFn: (jobId: string) => savedJobService.saveJob(jobId),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['saved-jobs'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['saved-jobs'] })
+      qc.invalidateQueries({ queryKey: ['notifications'] })
+      toast.success('Job saved!')
+    },
   })
 
   const toggleWorkType = (v: string) =>
@@ -102,6 +121,35 @@ export default function JobsPage() {
         </div>
       )}
 
+      {/* Job Providers & Match History Bar */}
+      {(providers.length > 0 || jobMatches.length > 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/50 px-4 py-2.5 text-xs">
+          {providers.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-slate-400 font-medium">
+                <Database className="w-3.5 h-3.5 text-purple-400" />
+                Providers:
+              </span>
+              {providers.map((p) => (
+                <span
+                  key={p.id}
+                  className="inline-flex items-center gap-1 rounded-full bg-slate-800 border border-slate-700 px-2.5 py-0.5 text-slate-300"
+                >
+                  <span className={`h-1.5 w-1.5 rounded-full ${p.is_active ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+                  {p.name}
+                </span>
+              ))}
+            </div>
+          )}
+          {jobMatches.length > 0 && (
+            <span className="inline-flex items-center gap-1.5 text-emerald-300 font-medium">
+              <Target className="w-3.5 h-3.5" />
+              {jobMatches.length} AI Job Match{jobMatches.length !== 1 ? 'es' : ''} saved
+            </span>
+          )}
+        </div>
+      )}
+
       {/* Demo notice */}
       {data?.is_demo && (
         <div className="flex items-center gap-2 px-4 py-2.5 bg-blue-900/20 border border-blue-800/30 rounded-lg text-xs text-blue-300">
@@ -130,7 +178,13 @@ export default function JobsPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {data?.items?.map((job: Job) => (
-            <JobCard key={job.id} job={job} onSave={() => saveMutation.mutate(job.id)} onView={() => navigate(`/app/jobs/${job.id}`)} />
+            <JobCard
+              key={job.id}
+              job={job}
+              savedMatchScore={matchScoreByJobId.get(job.id)}
+              onSave={() => saveMutation.mutate(job.id)}
+              onView={() => navigate(`/app/jobs/${job.id}`)}
+            />
           ))}
         </div>
       )}
@@ -147,7 +201,7 @@ export default function JobsPage() {
   )
 }
 
-function JobCard({ job, onSave, onView }: { job: Job; onSave: () => void; onView: () => void }) {
+function JobCard({ job, savedMatchScore, onSave, onView }: { job: Job; savedMatchScore?: number; onSave: () => void; onView: () => void }) {
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 hover:border-slate-700 transition-all flex flex-col gap-3">
       <div className="flex items-start justify-between gap-2">
@@ -155,9 +209,16 @@ function JobCard({ job, onSave, onView }: { job: Job; onSave: () => void; onView
           <h3 className="font-semibold text-white text-sm leading-tight">{job.title}</h3>
           <p className="text-slate-400 text-xs mt-0.5">{job.company}</p>
         </div>
-        <button onClick={onSave} className="text-slate-500 hover:text-red-400 transition-colors flex-shrink-0 mt-0.5">
-          <Heart className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {typeof savedMatchScore === 'number' && (
+            <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+              {Math.round(savedMatchScore)}% match
+            </span>
+          )}
+          <button onClick={onSave} className="text-slate-500 hover:text-red-400 transition-colors flex-shrink-0 mt-0.5">
+            <Heart className="w-4 h-4" />
+          </button>
+        </div>
       </div>
       <div className="flex flex-wrap gap-1.5">
         <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${job.work_type === 'remote' ? 'bg-green-500/15 text-green-400' : job.work_type === 'hybrid' ? 'bg-blue-500/15 text-blue-400' : 'bg-slate-500/15 text-slate-400'}`}>

@@ -218,6 +218,17 @@ async def upload_resume(
             )
         )
 
+    from app.utils.db_helpers import create_notification, record_usage
+    await record_usage(db, str(current_user.id), "resume_upload", metadata={"resume_id": file_id})
+    await create_notification(
+        db,
+        user_id=str(current_user.id),
+        notif_type="task_complete",
+        title=f"Resume Uploaded: {effective_title}",
+        message="Click 'Analyze with AI' to extract your skills and compute your ATS score.",
+        action_url="/app/resumes",
+    )
+
     await db.commit()
     await db.refresh(resume)
 
@@ -425,6 +436,19 @@ async def analyze_resume(
     if not force and extracted and extracted.overall_score is not None:
         resume.is_parsed = True
         resume.parse_status = "completed"
+
+        from app.utils.db_helpers import create_notification, record_usage
+        score_val = int(extracted.overall_score or 75)
+        await record_usage(db, str(current_user.id), "ai_analysis", metadata={"resume_id": resume_id, "score": score_val})
+        await create_notification(
+            db,
+            user_id=str(current_user.id),
+            notif_type="task_complete",
+            title=f"Resume Analyzed: {score_val}% ATS Score",
+            message=f"Finished analyzing '{resume.title}'. View your skills, strengths, and missing keywords.",
+            action_url="/app/resumes",
+        )
+
         await db.commit()
         return ResumeAnalysisResponse(
             resume_id=resume_id,
@@ -491,6 +515,19 @@ async def analyze_resume(
 
         resume.is_parsed = True
         resume.parse_status = "completed"
+
+        from app.utils.db_helpers import create_notification, record_usage
+        score_val = int(extracted.overall_score or 75)
+        await record_usage(db, str(current_user.id), "ai_analysis", metadata={"resume_id": resume_id, "score": score_val})
+        await create_notification(
+            db,
+            user_id=str(current_user.id),
+            notif_type="task_complete",
+            title=f"Resume Analyzed: {score_val}% ATS Score",
+            message=f"Finished analyzing '{resume.title}'. View your skills, strengths, and missing keywords.",
+            action_url="/app/resumes",
+        )
+
         await db.commit()
         await db.refresh(extracted)
 

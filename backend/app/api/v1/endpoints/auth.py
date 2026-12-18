@@ -102,6 +102,16 @@ async def register(req: RegisterRequest, db: AsyncSession = Depends(get_db)) -> 
 
     profile = UserProfile(id=str(uuid.uuid4()), user_id=user_id)
     db.add(profile)
+    from app.utils.db_helpers import create_notification, get_or_create_user_subscription
+    await get_or_create_user_subscription(db, user_id)
+    await create_notification(
+        db,
+        user_id=user_id,
+        notif_type="welcome",
+        title="Welcome to ApplyMate AI!",
+        message="Get started by uploading your resume, checking job matches, or chatting with your AI career assistant.",
+        action_url="/app/resumes",
+    )
     await db.commit()
 
     return _make_tokens(str(user_id), email=user.email, full_name=user.full_name)

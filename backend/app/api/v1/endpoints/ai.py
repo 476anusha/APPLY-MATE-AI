@@ -345,26 +345,60 @@ async def create_conversation(
 async def interview_prep_body(
     req: InterviewPrepRequest,
     current_user=Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
 ) -> Any:
     """Interview prep with job_id in request body."""
-    return _mock_interview_prep(req.job_id)
+    return await interview_prep(req.job_id, current_user, db)
 
 
 @router.post("/interview-prep/{job_id}")
 async def interview_prep(
     job_id: str,
     current_user=Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
 ) -> Any:
-    """Interview prep with job_id in URL path (frontend compat)."""
-    # Resolve job title from demo jobs
+    """Generate interview prep and persist summary in `generated_documents` & `agent_tasks`."""
+    from app.models.generated_document import GeneratedDocument
+    from app.utils.db_helpers import create_notification, ensure_job_record, record_agent_task
+
+    job = await ensure_job_record(db, job_id)
     demo_titles = {
         "demo-001": "Python Backend Developer",
         "demo-002": "React Frontend Developer",
         "demo-003": "Full Stack Engineer",
         "demo-004": "Data Scientist",
     }
-    job_title = demo_titles.get(job_id, job_id)
-    return _mock_interview_prep(job_title)
+    job_title = job.title if job else demo_titles.get(job_id, job_id)
+    prep = _mock_interview_prep(job_title)
+
+    uid = str(current_user.id)
+    db.add(
+        GeneratedDocument(
+            id=str(uuid.uuid4()),
+            user_id=uid,
+            document_type="interview_prep",
+            title=f"Interview Prep — {job_title}",
+            content=prep,
+            doc_metadata={"job_id": job_id},
+        )
+    )
+    await record_agent_task(
+        db,
+        user_id=uid,
+        task_type="interview_prep",
+        input_data={"job_id": job_id, "job_title": job_title},
+        output_data={"technical_count": len(prep.get("technical_questions", []))},
+    )
+    await create_notification(
+        db,
+        user_id=uid,
+        notif_type="task_complete",
+        title=f"Interview Prep Ready: {job_title}",
+        message=f"Generated {len(prep.get('technical_questions', []))} technical & behavioral questions.",
+        action_url="/app/interview",
+    )
+    await db.commit()
+    return prep
 
 
 # ── Analyze Resume ────────────────────────────────────────────────────────────
@@ -376,7 +410,7 @@ async def analyze_resume(
     db: AsyncSession = Depends(get_db),
 ) -> Any:
     from app.models.resume import Resume
-    from app.services.ai.factory import get_ai_provider
+    from app.integrations.ai.factory import get_ai_provider
     result = await db.execute(
         select(Resume).where(Resume.id == resume_id, Resume.user_id == str(current_user.id))
     )
@@ -398,45 +432,410 @@ async def analyze_resume(
     }
 
 
-# ── Cover Letter ──────────────────────────────────────────────────────────────
+# ── Cover Letters (`cover_letters` + `generated_documents`) ─────────────────
 
 @router.post("/generate-cover-letter")
 @router.post("/cover-letter")
 async def generate_cover_letter(
     req: CoverLetterRequest,
     current_user=Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
 ) -> Any:
-    content = (
-        f"Dear Hiring Manager,\n\n"
-        f"I am writing to express my strong interest in the {req.job_title or 'position'} role"
-        f"{' at ' + req.company if req.company else ''}. "
-        f"With my background in software development and passion for building impactful products, "
-        f"I am confident I would be a valuable addition to your team.\n\n"
-        f"My experience spans full-stack development, RESTful API design, and cloud deployment. "
-        f"I thrive in collaborative environments and am committed to writing clean, maintainable code.\n\n"
-        f"I would welcome the opportunity to discuss how my skills align with your team's needs.\n\n"
-        f"Best regards,\nYour Name"
+    """Generate a tailored cover letter and persist in `cover_letters` + `generated_documents`."""
+    from app.integrations.ai.factory import get_ai_provider
+    from app.models.cover_letter import CoverLetter
+    from app.models.extracted_resume_data import ExtractedResumeData
+    from app.models.generated_document import GeneratedDocument
+    from app.models.resume import Resume
+    from app.utils.db_helpers import (
+        create_notification,
+        ensure_job_record,
+        record_agent_task,
+        record_usage,
     )
+
+    uid = str(current_user.id)
+    job = await ensure_job_record(db, req.job_id) if req.job_id else None
+    job_title = req.job_title or (job.title if job else "Software Engineer")
+    company = req.company or (job.company if job else "your team")
+
+    # Fetch user's selected or default resume data for personalization
+    resume = None
+    if req.resume_id:
+        resume = (
+            await db.execute(select(Resume).where(Resume.id == req.resume_id, Resume.user_id == uid))
+        ).scalar_one_or_none()
+    if resume is None:
+        resume = (
+            await db.execute(
+                select(Resume)
+                .where(Resume.user_id == uid)
+                .order_by(Resume.is_default.desc(), Resume.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+    resume_data: dict = {"full_name": current_user.full_name, "technical_skills": []}
+    if resume:
+        ext = (
+            await db.execute(select(ExtractedResumeData).where(ExtractedResumeData.resume_id == str(resume.id)))
+        ).scalar_one_or_none()
+        if ext:
+            resume_data = {
+                "full_name": ext.full_name or current_user.full_name,
+                "technical_skills": list(ext.technical_skills or []),
+                "summary": ext.summary or "",
+                "experience": list(ext.experience or []),
+            }
+
+    ai = get_ai_provider()
+    job_data = {
+        "title": job_title,
+        "company": company,
+        "description": job.description if job else "",
+        "required_skills": list(job.required_skills or []) if job else [],
+    }
+    try:
+        content = ai.generate_cover_letter(resume_data, job_data, tone=req.tone)
+    except Exception:
+        skills_str = ", ".join(resume_data.get("technical_skills", [])[:5]) or "full-stack engineering"
+        content = (
+            f"Dear Hiring Manager,\n\n"
+            f"I am excited to apply for the {job_title} position at {company}. "
+            f"With hands-on experience in {skills_str}, I am eager to contribute to your engineering team.\n\n"
+            f"Best regards,\n{resume_data.get('full_name') or current_user.full_name}"
+        )
+
+    cl_id = str(uuid.uuid4())
+    title = f"Cover Letter — {job_title} ({company})"
+    cl = CoverLetter(
+        id=cl_id,
+        user_id=uid,
+        job_id=str(job.id) if job else None,
+        resume_id=str(resume.id) if resume else None,
+        title=title,
+        content=content,
+        tone=req.tone,
+        company=company,
+        job_title=job_title,
+    )
+    db.add(cl)
+    db.add(
+        GeneratedDocument(
+            id=str(uuid.uuid4()),
+            user_id=uid,
+            document_type="cover_letter",
+            title=title,
+            content={"text": content, "tone": req.tone, "company": company, "job_title": job_title},
+            doc_metadata={"cover_letter_id": cl_id, "job_id": str(job.id) if job else None},
+        )
+    )
+    await record_usage(db, uid, "cover_letter", metadata={"cover_letter_id": cl_id})
+    await record_agent_task(
+        db,
+        user_id=uid,
+        task_type="cover_letter",
+        input_data={"job_id": req.job_id, "tone": req.tone},
+        output_data={"cover_letter_id": cl_id, "title": title},
+    )
+    await create_notification(
+        db,
+        user_id=uid,
+        notif_type="task_complete",
+        title=f"Cover Letter Saved: {job_title}",
+        message=f"Generated a {req.tone} cover letter for {company}.",
+        action_url="/app/agent?tab=documents",
+    )
+    await db.commit()
+
     return {
-        "id": str(uuid.uuid4()),
-        "title": f"Cover Letter — {req.job_title or 'Position'}",
+        "id": cl_id,
+        "user_id": uid,
+        "title": title,
         "content": content,
         "tone": req.tone,
-        "job_id": req.job_id,
+        "job_id": str(job.id) if job else req.job_id,
+        "company_name": company,
+        "job_title": job_title,
+        "created_at": str(cl.created_at),
     }
 
 
-# ── Tailor Resume ─────────────────────────────────────────────────────────────
+@router.get("/cover-letters")
+async def list_cover_letters(
+    current_user=Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """List saved cover letters from `cover_letters`."""
+    from app.models.cover_letter import CoverLetter
+
+    res = await db.execute(
+        select(CoverLetter)
+        .where(CoverLetter.user_id == str(current_user.id))
+        .order_by(CoverLetter.created_at.desc())
+        .limit(50)
+    )
+    rows = res.scalars().all()
+    return [
+        {
+            "id": str(c.id),
+            "user_id": str(c.user_id),
+            "job_id": str(c.job_id) if c.job_id else None,
+            "resume_id": str(c.resume_id) if c.resume_id else None,
+            "title": c.title,
+            "content": c.content,
+            "tone": c.tone,
+            "company_name": c.company,
+            "job_title": c.job_title,
+            "created_at": str(c.created_at),
+        }
+        for c in rows
+    ]
+
+
+@router.delete("/cover-letters/{cl_id}", status_code=204)
+async def delete_cover_letter(
+    cl_id: str,
+    current_user=Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    from app.models.cover_letter import CoverLetter
+
+    row = (
+        await db.execute(
+            select(CoverLetter).where(CoverLetter.id == cl_id, CoverLetter.user_id == str(current_user.id))
+        )
+    ).scalar_one_or_none()
+    if not row:
+        raise HTTPException(status_code=404, detail="Cover letter not found")
+    await db.delete(row)
+    await db.commit()
+
+
+# ── Tailor Resume (`resume_versions` + `generated_documents`) ────────────────
 
 @router.post("/tailor-resume")
 async def tailor_resume(
     req: TailorResumeRequest,
     current_user=Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
 ) -> Any:
+    """Tailor user's resume to a target job and persist in `resume_versions`."""
+    from app.integrations.ai.factory import get_ai_provider
+    from app.models.extracted_resume_data import ExtractedResumeData
+    from app.models.generated_document import GeneratedDocument
+    from app.models.resume import Resume
+    from app.models.resume_version import ResumeVersion
+    from app.utils.db_helpers import (
+        create_notification,
+        ensure_job_record,
+        record_agent_task,
+        record_usage,
+    )
+
+    uid = str(current_user.id)
+    job = await ensure_job_record(db, req.job_id) if req.job_id else None
+    resume = None
+    if req.resume_id:
+        resume = (
+            await db.execute(select(Resume).where(Resume.id == req.resume_id, Resume.user_id == uid))
+        ).scalar_one_or_none()
+    if resume is None:
+        resume = (
+            await db.execute(
+                select(Resume)
+                .where(Resume.user_id == uid)
+                .order_by(Resume.is_default.desc(), Resume.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+    resume_data: dict = {"full_name": current_user.full_name, "technical_skills": [], "summary": ""}
+    if resume:
+        ext = (
+            await db.execute(select(ExtractedResumeData).where(ExtractedResumeData.resume_id == str(resume.id)))
+        ).scalar_one_or_none()
+        if ext:
+            resume_data = {
+                "full_name": ext.full_name or current_user.full_name,
+                "technical_skills": list(ext.technical_skills or []),
+                "summary": ext.summary or "",
+                "experience": list(ext.experience or []),
+            }
+
+    ai = get_ai_provider()
+    jd = job.description if job else f"Target role {req.job_id}"
+    try:
+        tailored = ai.tailor_resume(resume_data, jd)
+    except Exception:
+        tailored = {
+            "updated_sections": {"summary": f"Tailored resume targeting {job.title if job else req.job_id}"},
+            "keyword_additions": list(job.required_skills or [])[:4] if job else [],
+            "optimization_notes": ["Aligned summary with role keywords"],
+        }
+
+    updated_sections = tailored.get("updated_sections", {})
+    keyword_additions = list(tailored.get("keyword_additions", []))
+    notes = list(tailored.get("optimization_notes", []))
+
+    version_id = None
+    title = f"Tailored for {job.title} @ {job.company}" if job else f"Tailored Version ({req.job_id})"
+    if resume:
+        version_id = str(uuid.uuid4())
+        rv = ResumeVersion(
+            id=version_id,
+            resume_id=str(resume.id),
+            user_id=uid,
+            job_id=str(job.id) if job else None,
+            title=title,
+            content={"updated_sections": updated_sections, "keyword_additions": keyword_additions, "notes": notes},
+            version_type="tailored",
+        )
+        db.add(rv)
+
+    db.add(
+        GeneratedDocument(
+            id=str(uuid.uuid4()),
+            user_id=uid,
+            document_type="tailored_resume",
+            title=title,
+            content={"updated_sections": updated_sections, "keyword_additions": keyword_additions},
+            doc_metadata={"resume_version_id": version_id, "job_id": str(job.id) if job else None},
+        )
+    )
+    await record_usage(db, uid, "resume_tailor", metadata={"job_id": req.job_id})
+    await record_agent_task(
+        db,
+        user_id=uid,
+        task_type="resume_tailor",
+        input_data={"job_id": req.job_id, "resume_id": str(resume.id) if resume else None},
+        output_data={"resume_version_id": version_id, "title": title},
+    )
+    await create_notification(
+        db,
+        user_id=uid,
+        notif_type="task_complete",
+        title="Tailored Resume Version Created",
+        message=f"Saved tailored version: {title}.",
+        action_url="/app/resumes",
+    )
+    await db.commit()
+
     return {
-        "tailored_resume": {"summary": "Tailored resume content based on job description"},
-        "diff_summary": ["Added relevant keywords", "Emphasized matching skills", "Restructured experience section"],
+        "id": version_id,
+        "title": title,
+        "tailored_resume": updated_sections,
+        "diff_summary": notes or ["Added relevant keywords", "Emphasized matching skills"],
+        "keyword_additions": keyword_additions,
         "match_score_before": 65,
         "match_score_after": 88,
-        "suggestions": ["Add more quantifiable metrics", "Include specific technologies from job description"],
+        "suggestions": notes or ["Add quantifiable metrics aligned with role goals"],
     }
+
+
+@router.get("/resume-versions")
+async def list_resume_versions(
+    current_user=Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """List saved tailored resume versions from `resume_versions`."""
+    from app.models.resume_version import ResumeVersion
+
+    res = await db.execute(
+        select(ResumeVersion)
+        .where(ResumeVersion.user_id == str(current_user.id))
+        .order_by(ResumeVersion.created_at.desc())
+        .limit(50)
+    )
+    rows = res.scalars().all()
+    return [
+        {
+            "id": str(v.id),
+            "resume_id": str(v.resume_id),
+            "job_id": str(v.job_id) if v.job_id else None,
+            "title": v.title,
+            "content": v.content,
+            "version_type": v.version_type,
+            "created_at": str(v.created_at),
+        }
+        for v in rows
+    ]
+
+
+@router.delete("/resume-versions/{version_id}", status_code=204)
+async def delete_resume_version(
+    version_id: str,
+    current_user=Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    from app.models.resume_version import ResumeVersion
+
+    row = (
+        await db.execute(
+            select(ResumeVersion).where(
+                ResumeVersion.id == version_id, ResumeVersion.user_id == str(current_user.id)
+            )
+        )
+    ).scalar_one_or_none()
+    if not row:
+        raise HTTPException(status_code=404, detail="Resume version not found")
+    await db.delete(row)
+    await db.commit()
+
+
+# ── Generated Documents & Agent Tasks ─────────────────────────────────────────
+
+@router.get("/documents")
+async def list_generated_documents(
+    current_user=Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """List all AI-generated documents (`generated_documents`)."""
+    from app.models.generated_document import GeneratedDocument
+
+    res = await db.execute(
+        select(GeneratedDocument)
+        .where(GeneratedDocument.user_id == str(current_user.id))
+        .order_by(GeneratedDocument.created_at.desc())
+        .limit(50)
+    )
+    docs = res.scalars().all()
+    return [
+        {
+            "id": str(d.id),
+            "document_type": d.document_type,
+            "title": d.title,
+            "content": d.content,
+            "metadata": d.doc_metadata or {},
+            "created_at": str(d.created_at),
+        }
+        for d in docs
+    ]
+
+
+@router.get("/tasks")
+async def list_agent_tasks(
+    current_user=Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """List background / completed AI tasks (`agent_tasks`)."""
+    from app.models.agent_task import AgentTask
+
+    res = await db.execute(
+        select(AgentTask)
+        .where(AgentTask.user_id == str(current_user.id))
+        .order_by(AgentTask.created_at.desc())
+        .limit(50)
+    )
+    tasks = res.scalars().all()
+    return [
+        {
+            "id": str(t.id),
+            "task_type": t.task_type,
+            "status": t.status,
+            "input_data": t.input_data,
+            "output_data": t.output_data,
+            "created_at": str(t.created_at),
+        }
+        for t in tasks
+    ]
