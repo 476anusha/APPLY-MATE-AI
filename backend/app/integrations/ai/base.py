@@ -36,8 +36,8 @@ class AIProvider(ABC):
         """
 
     @abstractmethod
-    def score_resume(self, extracted_data: dict) -> dict:
-        """Score a parsed resume and return improvement suggestions.
+    def score_resume(self, extracted_data: dict, target_role: str | None = None) -> dict:
+        """Score a parsed resume (optionally for a specific target_role) and return improvement suggestions.
 
         Args:
             extracted_data: Output of analyze_resume().

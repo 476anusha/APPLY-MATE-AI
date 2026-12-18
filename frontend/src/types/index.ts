@@ -36,6 +36,7 @@ export interface Resume {
   id: string
   user_id?: string
   title: string
+  target_role?: string
   file_name: string
   file_url: string
   file_type?: string
@@ -85,6 +86,7 @@ export interface ResumeAnalysisResponse {
   resume_id: string
   score?: number
   overall_score?: number  // alias for score
+  target_role?: string
   summary?: string
   strengths?: string[]
   improvements?: string[]

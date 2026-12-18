@@ -3,6 +3,7 @@ import os
 from typing import AsyncGenerator
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -88,6 +89,15 @@ async def init_db() -> None:
         import app.models  # noqa: F401
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
+            if _is_sqlite:
+                res = await conn.execute(text("PRAGMA table_info(resumes)"))
+                cols = {row[1] for row in res.fetchall()}
+                if "target_role" not in cols:
+                    await conn.execute(text("ALTER TABLE resumes ADD COLUMN target_role VARCHAR(255)"))
+            else:
+                await conn.execute(
+                    text("ALTER TABLE resumes ADD COLUMN IF NOT EXISTS target_role VARCHAR(255)")
+                )
         _db_initialized = True
 
 

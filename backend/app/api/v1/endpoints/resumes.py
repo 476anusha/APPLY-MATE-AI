@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, List, Optional
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,6 +49,7 @@ class ExtractedDataSchema(BaseModel):
 class ResumeAnalysisResponse(BaseModel):
     resume_id: str
     score: int
+    target_role: Optional[str] = None
     summary: str
     strengths: List[str] = []
     improvements: List[str] = []
@@ -59,6 +60,7 @@ class ResumeAnalysisResponse(BaseModel):
 class ResumeSummary(BaseModel):
     id: str
     title: str
+    target_role: Optional[str] = None
     file_name: str
     file_url: str
     file_type: str
@@ -76,6 +78,11 @@ class ResumeSummary(BaseModel):
 
 class ResumeUpdateRequest(BaseModel):
     title: Optional[str] = None
+    target_role: Optional[str] = None
+
+
+class AnalyzeResumeRequest(BaseModel):
+    target_role: Optional[str] = None
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -105,10 +112,16 @@ def _resume_to_dict(resume: Any, extracted: Any = None) -> ResumeSummary:
         )
 
         if extracted.overall_score is not None:
+            role_val = getattr(resume, "target_role", None)
             analysis_schema = ResumeAnalysisResponse(
                 resume_id=str(resume.id),
                 score=int(extracted.overall_score),
-                summary="Resume analysis complete.",
+                target_role=role_val,
+                summary=(
+                    f"ATS evaluation for {role_val}: {int(extracted.overall_score)}% overall score."
+                    if role_val
+                    else "Resume analysis complete."
+                ),
                 strengths=list(extracted.strengths or []),
                 improvements=list(extracted.suggestions or extracted.weaknesses or []),
                 missing_keywords=list(extracted.missing_keywords or []),
@@ -121,6 +134,7 @@ def _resume_to_dict(resume: Any, extracted: Any = None) -> ResumeSummary:
     return ResumeSummary(
         id=str(resume.id),
         title=resume.title,
+        target_role=getattr(resume, "target_role", None),
         file_name=resume.file_name,
         file_url=resume.file_url,
         file_type=resume.file_type,
@@ -143,10 +157,11 @@ def _resume_to_dict(resume: Any, extracted: Any = None) -> ResumeSummary:
 async def upload_resume(
     file: UploadFile = File(...),
     title: str = Form(default=""),
+    target_role: str = Form(default=""),
     current_user: Any = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ) -> Any:
-    """Upload a new resume (PDF or DOCX). Validates type and size."""
+    """Upload a new resume (PDF or DOCX). Validates type, size, and stores target role."""
     from app.models.resume import Resume
     from app.models.extracted_resume_data import ExtractedResumeData
     from app.utils.file_parser import extract_text
@@ -184,11 +199,13 @@ async def upload_resume(
         extracted_raw_text = ""
 
     effective_title = title.strip() or (file.filename or "My Resume").rsplit(".", 1)[0]
+    effective_role = target_role.strip() or None
 
     resume = Resume(
         id=file_id,
         user_id=str(current_user.id),
         title=effective_title,
+        target_role=effective_role,
         file_name=file.filename or safe_name,
         file_url=f"/uploads/{safe_name}",
         file_type=file_ext,
@@ -307,6 +324,8 @@ async def update_resume(
 
     if req.title is not None:
         resume.title = req.title
+    if req.target_role is not None:
+        resume.target_role = req.target_role.strip() or None
 
     await db.commit()
     await db.refresh(resume)
@@ -408,12 +427,14 @@ async def set_default_resume(
 async def analyze_resume(
     resume_id: str,
     force: bool = False,
+    target_role: Optional[str] = None,
+    body: Optional[AnalyzeResumeRequest] = Body(default=None),
     current_user: Any = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ) -> Any:
     """
-    Parse file text, extract structured data via AI, then score the resume.
-    If already analyzed and force=False, returns saved analysis immediately.
+    Parse file text, extract structured data via AI, then score the resume for `target_role`.
+    If already analyzed for the same role and force=False, returns saved analysis immediately.
     """
     from app.models.resume import Resume
     from app.models.extracted_resume_data import ExtractedResumeData
@@ -427,6 +448,13 @@ async def analyze_resume(
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found")
 
+    requested_role = (target_role or (body.target_role if body else None) or "").strip() or None
+    if requested_role and requested_role != getattr(resume, "target_role", None):
+        resume.target_role = requested_role
+        force = True  # Re-score whenever target role changes
+
+    effective_role = requested_role or getattr(resume, "target_role", None)
+
     # Check if already analyzed — return existing data instantly if force is False
     ext_result = await db.execute(
         select(ExtractedResumeData).where(ExtractedResumeData.resume_id == resume_id)
@@ -439,12 +467,12 @@ async def analyze_resume(
 
         from app.utils.db_helpers import create_notification, record_usage
         score_val = int(extracted.overall_score or 75)
-        await record_usage(db, str(current_user.id), "ai_analysis", metadata={"resume_id": resume_id, "score": score_val})
+        await record_usage(db, str(current_user.id), "ai_analysis", metadata={"resume_id": resume_id, "score": score_val, "target_role": effective_role})
         await create_notification(
             db,
             user_id=str(current_user.id),
             notif_type="task_complete",
-            title=f"Resume Analyzed: {score_val}% ATS Score",
+            title=f"Resume Analyzed{f' ({effective_role})' if effective_role else ''}: {score_val}% ATS Score",
             message=f"Finished analyzing '{resume.title}'. View your skills, strengths, and missing keywords.",
             action_url="/app/resumes",
         )
@@ -453,7 +481,12 @@ async def analyze_resume(
         return ResumeAnalysisResponse(
             resume_id=resume_id,
             score=int(extracted.overall_score),
-            summary="Resume analysis complete.",
+            target_role=effective_role,
+            summary=(
+                f"ATS evaluation for {effective_role}: {score_val}% overall score."
+                if effective_role
+                else "Resume analysis complete."
+            ),
             strengths=list(extracted.strengths or []),
             improvements=list(extracted.suggestions or extracted.weaknesses or []),
             missing_keywords=list(extracted.missing_keywords or []),
@@ -477,7 +510,7 @@ async def analyze_resume(
 
         ai = get_ai_provider()
         parse_result = ai.analyze_resume(raw_text)
-        analysis = ai.score_resume(parse_result)
+        analysis = ai.score_resume(parse_result, target_role=effective_role)
 
         # Upsert ExtractedResumeData
         ext_result = await db.execute(
@@ -518,13 +551,13 @@ async def analyze_resume(
 
         from app.utils.db_helpers import create_notification, record_usage
         score_val = int(extracted.overall_score or 75)
-        await record_usage(db, str(current_user.id), "ai_analysis", metadata={"resume_id": resume_id, "score": score_val})
+        await record_usage(db, str(current_user.id), "ai_analysis", metadata={"resume_id": resume_id, "score": score_val, "target_role": effective_role})
         await create_notification(
             db,
             user_id=str(current_user.id),
             notif_type="task_complete",
-            title=f"Resume Analyzed: {score_val}% ATS Score",
-            message=f"Finished analyzing '{resume.title}'. View your skills, strengths, and missing keywords.",
+            title=f"Resume Analyzed{f' ({effective_role})' if effective_role else ''}: {score_val}% ATS Score",
+            message=f"Finished evaluating '{resume.title}'{f' for {effective_role}' if effective_role else ''}.",
             action_url="/app/resumes",
         )
 
@@ -535,6 +568,7 @@ async def analyze_resume(
         return ResumeAnalysisResponse(
             resume_id=resume_id,
             score=int(extracted.overall_score or 75),
+            target_role=effective_role,
             summary=analysis.get("summary", analysis.get("disclaimer", "Resume analysis complete.")),
             strengths=list(extracted.strengths or []),
             improvements=improvements_list,
@@ -575,10 +609,16 @@ async def get_resume_analysis(
     if not extracted or extracted.overall_score is None:
         raise HTTPException(status_code=404, detail="Resume has not been analyzed yet")
 
+    role_val = getattr(resume, "target_role", None)
     return ResumeAnalysisResponse(
         resume_id=resume_id,
         score=int(extracted.overall_score),
-        summary="Resume analysis complete.",
+        target_role=role_val,
+        summary=(
+            f"ATS evaluation for {role_val}: {int(extracted.overall_score)}% overall score."
+            if role_val
+            else "Resume analysis complete."
+        ),
         strengths=list(extracted.strengths or []),
         improvements=list(extracted.suggestions or extracted.weaknesses or []),
         missing_keywords=list(extracted.missing_keywords or []),

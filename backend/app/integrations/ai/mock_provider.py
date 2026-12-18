@@ -257,46 +257,50 @@ def _calculate_score(
     experience: List[Dict],
     education: List[Dict],
     projects: List[Dict],
+    target_role: Optional[str] = None,
 ) -> Dict:
-    """Calculate a realistic, variable ATS score based on actual resume content."""
+    """Calculate a realistic, variable ATS score based on actual resume content and target role."""
+    from .role_keywords import evaluate_role_keywords
 
-    # Use a hash of the text to get consistent but different scores per resume
-    text_hash = int(hashlib.md5(text[:200].encode()).hexdigest(), 16)
-    base_variation = (text_hash % 20) - 10  # -10 to +10
+    # Use a hash of the text + role to avoid identical dummy scores
+    seed_str = f"{text[:200]}|{target_role or ''}"
+    text_hash = int(hashlib.md5(seed_str.encode()).hexdigest(), 16)
+    base_variation = (text_hash % 14) - 7  # -7 to +6
+
+    role_eval = evaluate_role_keywords(target_role, skills, text)
+    role_fit = role_eval.get("role_fit_score")
 
     # Score components
     scores = {}
 
-    # Skills (25 points max)
+    # Skills
     skill_count = len(skills)
     scores["skills"] = min(100, 50 + skill_count * 4 + (base_variation // 2))
 
-    # Experience (25 points max)
+    # Experience
     exp_count = len(experience)
     has_current = any(e.get("is_current") for e in experience)
     scores["experience"] = min(100, 40 + exp_count * 15 + (10 if has_current else 0) + base_variation)
 
-    # Education (20 points max)
+    # Education
     edu_count = len(education)
     scores["education"] = min(100, 60 + edu_count * 20 + base_variation)
 
-    # Projects (15 points max)
+    # Projects
     proj_count = len(projects)
     scores["projects"] = min(100, 40 + proj_count * 15 + base_variation)
 
-    # Contact info (10 points)
+    # Contact info
     has_email = bool(_extract_email(text))
     has_phone = bool(_extract_phone(text))
     has_links = bool(_extract_links(text))
-    scores["contact_info"] = 60 + (15 if has_email else 0) + (15 if has_phone else 0) + (10 if has_links else 0)
-    scores["contact_info"] = min(100, scores["contact_info"])
+    scores["contact_info"] = min(100, 60 + (15 if has_email else 0) + (15 if has_phone else 0) + (10 if has_links else 0))
 
-    # ATS formatting (5 points)
+    # ATS formatting
     word_count = len(text.split())
     scores["formatting"] = min(100, 50 + min(50, word_count // 20) + base_variation)
 
-    # Weighted overall
-    overall = int(
+    base_quality = (
         scores["skills"] * 0.25
         + scores["experience"] * 0.25
         + scores["education"] * 0.20
@@ -304,15 +308,42 @@ def _calculate_score(
         + scores["contact_info"] * 0.10
         + scores["formatting"] * 0.05
     )
-    overall = max(45, min(97, overall))  # Clamp 45-97
 
-    # ATS score slightly different
-    ats_score = max(40, min(99, overall + (text_hash % 10) - 5))
+    if role_fit is not None:
+        scores["role_fit"] = role_fit
+        # Factor target role keyword & competency alignment heavily into overall & ATS score
+        overall = int(round(base_quality * 0.55 + role_fit * 0.45))
+        ats_score = max(25, min(98, int(round(role_fit * 0.65 + scores["formatting"] * 0.35))))
+    else:
+        overall = int(round(base_quality))
+        ats_score = max(40, min(99, overall + (text_hash % 10) - 5))
+
+    overall = max(30, min(97, overall))
 
     # Generate relevant strengths/weaknesses
     strengths = []
     weaknesses = []
     suggestions = []
+
+    if target_role and role_fit is not None:
+        matched_kws = role_eval.get("matched_keywords") or []
+        missing_kws = role_eval.get("missing_keywords") or []
+        core_matched = role_eval.get("core_matched", 0)
+        core_total = role_eval.get("core_total", 0)
+        if matched_kws:
+            strengths.append(
+                f"Matched {core_matched}/{core_total} core keywords for {target_role}: {', '.join(matched_kws[:5])}"
+            )
+        if role_fit >= 75:
+            strengths.append(f"Strong ATS alignment ({role_fit}%) for {target_role}")
+        else:
+            weaknesses.append(f"Low ATS role alignment ({role_fit}%) for {target_role}")
+            suggestions.append(
+                f"Align your summary and experience bullets specifically with {target_role} requirements"
+            )
+        if missing_kws:
+            weaknesses.append(f"Missing {target_role} keywords: {', '.join(missing_kws[:4])}")
+            suggestions.append(f"Incorporate missing {target_role} skills where applicable: {', '.join(missing_kws[:4])}")
 
     if skill_count >= 10:
         strengths.append(f"Strong technical skill set with {skill_count} identified technologies")
@@ -350,13 +381,23 @@ def _calculate_score(
         suggestions.append("Consider condensing to 1 page — recruiters spend avg 7 seconds on first scan")
 
     # Missing keywords
-    high_demand_skills = ["Docker", "AWS", "React", "Python", "SQL", "Git", "Agile"]
-    missing = [s for s in high_demand_skills if s not in skills][:4]
+    if target_role and role_eval.get("missing_keywords") is not None:
+        missing = list(role_eval["missing_keywords"])
+    else:
+        high_demand_skills = ["Docker", "AWS", "React", "Python", "SQL", "Git", "Agile"]
+        missing = [s for s in high_demand_skills if s not in skills][:4]
+
+    summary_msg = (
+        f"Evaluated for target role '{target_role}': {overall}% overall ATS score ({role_fit}% role keyword match)."
+        if target_role and role_fit is not None
+        else f"Resume ATS evaluation complete ({overall}% overall score)."
+    )
 
     return {
         "overall_score": overall,
         "score": overall,
         "ats_score": ats_score,
+        "summary": summary_msg,
         "section_scores": scores,
         "strengths": strengths[:4],
         "weaknesses": weaknesses[:3],
@@ -404,8 +445,8 @@ class MockProvider(AIProvider):
             "raw_text": text,
         }
 
-    def score_resume(self, parsed: dict) -> dict:
-        """Score based on actual parsed content — variable per resume."""
+    def score_resume(self, parsed: dict, target_role: Optional[str] = None) -> dict:
+        """Score based on actual parsed content and target role — variable per resume."""
         raw_text = parsed.get("raw_text") or parsed.get("_raw_text_preview", "")
         return _calculate_score(
             text=raw_text,
@@ -413,6 +454,7 @@ class MockProvider(AIProvider):
             experience=parsed.get("experience", []),
             education=parsed.get("education", []),
             projects=parsed.get("projects", []),
+            target_role=target_role,
         )
 
     def tailor_resume(self, resume_data: dict, job_description: str) -> dict:

@@ -90,90 +90,69 @@ export const ResumesPage: React.FC = () => {
     setTimeout(() => setSuccessToast(null), 3000);
   };
 
-  const handleUploadResume = async (file: File, title: string) => {
+  const handleUploadResume = async (file: File, title: string, targetRole: string) => {
     setIsUploading(true);
     try {
-      let newResume: Resume;
-      try {
-        newResume = await resumeService.uploadResume(file, title);
-      } catch {
-        // Demo creation fallback
-        newResume = {
-          id: `res-${Date.now()}`,
-          user_id: 'usr-1',
-          title: title,
-          file_name: file.name,
-          file_url: URL.createObjectURL(file),
-          file_size: file.size,
-          is_default: resumes.length === 0,
-          overall_score: 78,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          extracted_data: {
-            full_name: 'Uploaded Candidate',
-            email: 'candidate@example.com',
-            summary: `Parsed summary for ${title}`,
-            skills: ['React', 'TypeScript', 'Node.js', 'SQL'],
-          },
-        };
-      }
-
+      const newResume = await resumeService.uploadResume(file, title, targetRole);
       setResumes((prev) => [newResume, ...prev]);
       setUploadModalOpen(false);
-      triggerToast('Resume uploaded and parsed successfully!');
+      triggerToast(`Resume uploaded for "${targetRole}" — running ATS evaluation...`);
+
+      // Automatically evaluate the uploaded resume against the specified role
+      setAnalyzingId(newResume.id);
+      try {
+        const analysis = await resumeService.analyzeResume(newResume.id, targetRole, true);
+        const refreshed = await resumeService.getResume(newResume.id).catch(() => null);
+        const scoreVal = analysis.score ?? analysis.overall_score ?? 75;
+        const updatedResume: Resume = refreshed || {
+          ...newResume,
+          target_role: targetRole,
+          overall_score: scoreVal,
+          analysis,
+        };
+        setAnalysisMap((prev) => ({ ...prev, [newResume.id]: analysis }));
+        setResumes((prev) => prev.map((r) => (r.id === newResume.id ? updatedResume : r)));
+        setSelectedResume(updatedResume);
+        setDetailTab('analysis');
+        setDetailModalOpen(true);
+        triggerToast(`ATS evaluation for ${targetRole}: ${scoreVal}%`);
+      } catch {
+        triggerToast('Resume uploaded! Click "Analyze with AI" to score it.');
+      } finally {
+        setAnalyzingId(null);
+      }
     } finally {
       setIsUploading(false);
     }
   };
 
-  const handleAnalyze = async (resume: Resume) => {
+  const handleAnalyze = async (resume: Resume, newTargetRole?: string) => {
+    const effectiveRole = newTargetRole?.trim() || resume.target_role;
     setAnalyzingId(resume.id);
     try {
-      let analysis: ResumeAnalysisResponse;
-      try {
-        analysis = await resumeService.analyzeResume(resume.id);
-      } catch {
-        // Demo AI analysis response
-        analysis = {
-          resume_id: resume.id,
-          overall_score: Math.floor(Math.random() * 20) + 75,
-          section_scores: {
-            contact_info: 95,
-            summary: 80,
-            experience: 85,
-            education: 75,
-            skills: 88,
-            formatting: 90,
-          },
-          strengths: [
-            'Solid alignment with engineering roles',
-            'Consistent formatting and readable fonts',
-          ],
-          weaknesses: ['Add more quantifiable impact metrics to recent roles'],
-          suggestions: [
-            'Mention experience with microservices and container orchestration',
-          ],
-          ats_compatibility: {
-            score: 85,
-            keywords_found: [],
-            keywords_missing: ['System Design', 'CI/CD', 'Automated Testing'],
-            missing_keywords: ['System Design', 'CI/CD', 'Automated Testing'],
-            formatting_issues: [],
-          },
-        };
-      }
+      const isAlreadyScored = resume.overall_score !== undefined && resume.overall_score !== null;
+      const forceRescore = Boolean(newTargetRole?.trim()) || isAlreadyScored;
+      const analysis = await resumeService.analyzeResume(resume.id, effectiveRole, forceRescore);
+      const refreshed = await resumeService.getResume(resume.id).catch(() => null);
+      const scoreVal = analysis.score ?? analysis.overall_score ?? 75;
+      const updatedResume: Resume = refreshed || {
+        ...resume,
+        target_role: effectiveRole,
+        overall_score: scoreVal,
+        analysis,
+      };
 
       setAnalysisMap((prev) => ({ ...prev, [resume.id]: analysis }));
-      setResumes((prev) =>
-        prev.map((r) =>
-          r.id === resume.id ? { ...r, overall_score: analysis.overall_score } : r
-        )
-      );
+      setResumes((prev) => prev.map((r) => (r.id === resume.id ? updatedResume : r)));
 
-      setSelectedResume(resume);
+      setSelectedResume(updatedResume);
       setDetailTab('analysis');
       setDetailModalOpen(true);
-      triggerToast(`AI Analysis complete! Score: ${analysis.overall_score}%`);
+      triggerToast(
+        `AI Analysis complete${effectiveRole ? ` (${effectiveRole})` : ''}! Score: ${scoreVal}%`
+      );
+    } catch {
+      triggerToast('Failed to analyze resume. Please try again.');
     } finally {
       setAnalyzingId(null);
     }
@@ -445,8 +424,9 @@ export const ResumesPage: React.FC = () => {
               {detailTab === 'analysis' ? (
                 <ResumeAnalysisPanel
                   analysis={analysisMap[selectedResume.id]}
+                  targetRole={selectedResume.target_role}
                   isLoading={analyzingId === selectedResume.id}
-                  onReanalyze={() => handleAnalyze(selectedResume)}
+                  onReanalyze={(newRole) => handleAnalyze(selectedResume, newRole)}
                 />
               ) : (
                 <ExtractedDataView data={selectedResume.extracted_data} />

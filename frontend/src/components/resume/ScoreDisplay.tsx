@@ -36,6 +36,7 @@ export const ScoreDisplay: React.FC<ScoreDisplayProps> = ({
     : [];
 
   const sectionLabels: Record<string, string> = {
+    role_fit: 'Role Alignment',
     contact_info: 'Contact Info',
     summary: 'Professional Summary',
     experience: 'Work Experience',

@@ -150,25 +150,34 @@ Resume text:
     # ------------------------------------------------------------------
     # 2. Resume Scoring
     # ------------------------------------------------------------------
-    def score_resume(self, extracted_data: dict) -> dict:
+    def score_resume(self, extracted_data: dict, target_role: Optional[str] = None) -> dict:
+        role_clause = (
+            f"Specifically evaluate how well this resume aligns with the target role '{target_role}'."
+            if target_role
+            else ""
+        )
         system_instruction = (
             "You are an ATS and resume quality expert. Analyze this resume data and return scores, "
-            "strengths, weaknesses, suggestions, and missing keywords in valid JSON format."
+            "strengths, weaknesses, suggestions, and missing keywords in valid JSON format. "
+            + role_clause
         )
-        prompt = f"""Analyze this parsed resume and return scores (0-100) and suggestions:
+        role_line = f"\nTarget Role: {target_role}\n" if target_role else ""
+        prompt = f"""Analyze this parsed resume{role_line} and return scores (0-100) and suggestions:
 {json.dumps(extracted_data, indent=2)}
 
 Format:
 {{
   "overall_score": 75,
   "ats_score": 78,
+  "summary": "Brief evaluation summary for the target role",
   "section_scores": {{
     "summary": 70,
     "education": 80,
     "experience": 75,
     "projects": 70,
     "skills": 85,
-    "formatting": 80
+    "formatting": 80,
+    "role_fit": 75
   }},
   "strengths": ["Clear impact"],
   "weaknesses": ["Generic summary"],

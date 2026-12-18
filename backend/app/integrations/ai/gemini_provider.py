@@ -182,27 +182,37 @@ Resume text:
     # ------------------------------------------------------------------
     # 2. Resume Scoring
     # ------------------------------------------------------------------
-    def score_resume(self, extracted_data: dict) -> dict:
-        """Score resume across ATS readability, completeness, impact, and sections."""
+    def score_resume(self, extracted_data: dict, target_role: Optional[str] = None) -> dict:
+        """Score resume across ATS readability, completeness, impact, and role fit."""
+        role_clause = (
+            f"Specifically evaluate how well this resume fits the target role: '{target_role}'. "
+            f"Compute ATS keyword alignment, missing role keywords, section scores, strengths, weaknesses, and suggestions tailored directly to '{target_role}'."
+            if target_role
+            else "Evaluate general ATS readability, completeness, impact, and section quality."
+        )
         system_instruction = (
-            "You are an ATS and resume quality expert. Analyze this resume data and return scores, "
-            "strengths, weaknesses, suggestions, and missing keywords in valid JSON format."
+            "You are an expert ATS recruiter and resume quality evaluator. Analyze this resume data and return scores, "
+            "strengths, weaknesses, suggestions, and missing keywords in valid JSON format. "
+            + role_clause
         )
 
-        prompt = f"""Analyze this parsed resume data and provide evaluation scores (0 to 100) and actionable advice:
+        role_context = f"\nTarget Job Role: {target_role}\n" if target_role else ""
+        prompt = f"""Analyze this parsed resume data{role_context} and provide evaluation scores (0 to 100) and actionable advice:
 {json.dumps(extracted_data, indent=2)}
 
 Return your evaluation matching this JSON schema:
 {{
   "overall_score": 75,
   "ats_score": 78,
+  "summary": "Brief 1-2 sentence evaluation summary mentioning fit for the target role",
   "section_scores": {{
     "summary": 70,
     "education": 80,
     "experience": 75,
     "projects": 70,
     "skills": 85,
-    "formatting": 80
+    "formatting": 80,
+    "role_fit": 76
   }},
   "strengths": [
     "Clear quantifiable impact in experience bullets",
@@ -224,23 +234,51 @@ Return your evaluation matching this JSON schema:
         try:
             data = json.loads(_clean_json_response(raw_res))
             data["disclaimer"] = "This is an estimated optimization score, not an actual employer ATS result."
+            if target_role and not data.get("summary"):
+                data["summary"] = f"ATS evaluation completed for target role: {target_role}."
             return data
         except Exception:
+            from .role_keywords import evaluate_role_keywords
+            role_eval = evaluate_role_keywords(
+                target_role,
+                extracted_data.get("technical_skills", extracted_data.get("skills", [])) or [],
+                extracted_data.get("raw_text", "") or json.dumps(extracted_data),
+            )
+            role_fit = role_eval.get("role_fit_score")
+            base_overall = int(round(role_fit * 0.5 + 36)) if role_fit is not None else 72
             return {
-                "overall_score": 72,
-                "ats_score": 75,
+                "overall_score": base_overall,
+                "ats_score": role_fit if role_fit is not None else 75,
+                "summary": (
+                    f"ATS evaluation for {target_role}: matched {role_eval.get('core_matched', 0)} of {role_eval.get('core_total', 0)} core role keywords."
+                    if target_role
+                    else "Resume analysis complete."
+                ),
                 "section_scores": {
                     "summary": 70,
                     "education": 80,
                     "experience": 70,
                     "projects": 65,
-                    "skills": 80,
+                    "skills": role_fit if role_fit is not None else 80,
                     "formatting": 75,
+                    **({"role_fit": role_fit} if role_fit is not None else {}),
                 },
-                "strengths": ["Clear structure", "Relevant skills list"],
-                "weaknesses": ["Could use more measurable outcomes"],
-                "suggestions": ["Add quantifiable metrics to experience bullet points"],
-                "missing_keywords": ["Agile", "Cloud", "Testing"],
+                "strengths": (
+                    [f"Matches key {target_role} skills: {', '.join(role_eval['matched_keywords'][:5])}"]
+                    if role_eval.get("matched_keywords")
+                    else ["Clear structure", "Relevant skills list"]
+                ),
+                "weaknesses": (
+                    [f"Missing important keywords for {target_role}: {', '.join(role_eval['missing_keywords'][:4])}"]
+                    if role_eval.get("missing_keywords")
+                    else ["Could use more measurable outcomes"]
+                ),
+                "suggestions": [
+                    f"Tailor your summary and project bullets to highlight {target_role} impact and keywords."
+                    if target_role
+                    else "Add quantifiable metrics to experience bullet points"
+                ],
+                "missing_keywords": role_eval.get("missing_keywords") or ["Agile", "Cloud", "Testing"],
                 "disclaimer": "This is an estimated optimization score, not an actual employer ATS result.",
             }
 

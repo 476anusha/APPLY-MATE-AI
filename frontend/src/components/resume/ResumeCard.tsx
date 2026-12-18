@@ -62,6 +62,11 @@ export const ResumeCard: React.FC<ResumeCardProps> = ({
             <p className="text-xs text-slate-400 truncate max-w-[200px] sm:max-w-[240px]">
               {resume.file_name}
             </p>
+            {resume.target_role && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">
+                Role: {resume.target_role}
+              </span>
+            )}
           </div>
         </div>
 

@@ -1,29 +1,40 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { ResumeAnalysisResponse } from '../../types';
 import { ScoreDisplay } from './ScoreDisplay';
-import { CheckCircle, AlertCircle, Lightbulb, FileSearch, Sparkles } from 'lucide-react';
+import { CheckCircle, AlertCircle, Lightbulb, FileSearch, Sparkles, Briefcase } from 'lucide-react';
 
 export interface ResumeAnalysisPanelProps {
   analysis?: ResumeAnalysisResponse | null;
+  targetRole?: string;
   isLoading?: boolean;
-  onReanalyze?: () => void;
+  onReanalyze?: (newRole?: string) => void;
   className?: string;
 }
 
 export const ResumeAnalysisPanel: React.FC<ResumeAnalysisPanelProps> = ({
   analysis,
+  targetRole,
   isLoading = false,
   onReanalyze,
   className = '',
 }) => {
+  const effectiveRole = analysis?.target_role || targetRole || '';
+  const [roleInput, setRoleInput] = useState(effectiveRole);
+
+  useEffect(() => {
+    setRoleInput(effectiveRole);
+  }, [effectiveRole]);
+
   if (isLoading) {
     return (
       <div className="flex flex-col items-center justify-center p-12 text-center rounded-2xl bg-slate-900/60 border border-slate-800 space-y-4">
         <Sparkles className="w-10 h-10 text-indigo-400 animate-spin" />
         <div className="space-y-1">
-          <h4 className="text-base font-semibold text-white">Analyzing Resume with AI</h4>
+          <h4 className="text-base font-semibold text-white">
+            Evaluating Resume{roleInput ? ` for ${roleInput}` : ''}
+          </h4>
           <p className="text-xs text-slate-400 max-w-sm">
-            Scanning ATS keyword density, formatting parameters, experience clarity, and impact statements...
+            Scanning role-specific ATS keyword alignment, formatting, experience clarity, and impact statements...
           </p>
         </div>
       </div>
@@ -32,20 +43,29 @@ export const ResumeAnalysisPanel: React.FC<ResumeAnalysisPanelProps> = ({
 
   if (!analysis) {
     return (
-      <div className="p-8 text-center rounded-2xl bg-slate-900/40 border border-slate-800 space-y-3">
+      <div className="p-8 text-center rounded-2xl bg-slate-900/40 border border-slate-800 space-y-4">
         <FileSearch className="w-10 h-10 text-slate-600 mx-auto" />
         <h4 className="text-sm font-semibold text-slate-300">No Analysis Done Yet</h4>
         <p className="text-xs text-slate-400 max-w-md mx-auto">
-          Run an AI scan to score your resume against ATS algorithms, detect formatting issues, and discover high-impact keyword optimizations.
+          Enter the job role you are targeting and run an AI ATS evaluation.
         </p>
         {onReanalyze && (
-          <button
-            type="button"
-            onClick={onReanalyze}
-            className="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-colors"
-          >
-            Analyze with AI
-          </button>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2 max-w-md mx-auto">
+            <input
+              type="text"
+              value={roleInput}
+              onChange={(e) => setRoleInput(e.target.value)}
+              placeholder="Target role (e.g. Backend Developer)"
+              className="w-full sm:flex-1 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+            />
+            <button
+              type="button"
+              onClick={() => onReanalyze(roleInput.trim() || undefined)}
+              className="px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-colors shrink-0"
+            >
+              Analyze for Role
+            </button>
+          </div>
         )}
       </div>
     );
@@ -58,6 +78,39 @@ export const ResumeAnalysisPanel: React.FC<ResumeAnalysisPanelProps> = ({
 
   return (
     <div className={`space-y-6 ${className}`}>
+      {/* Target Role Bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-indigo-950/30 border border-indigo-500/25">
+        <div className="flex items-start gap-2.5">
+          <Briefcase className="w-4 h-4 text-indigo-400 mt-0.5 shrink-0" />
+          <div>
+            <p className="text-xs font-semibold text-white">
+              {effectiveRole ? `Evaluated for: ${effectiveRole}` : 'General ATS Evaluation'}
+            </p>
+            {analysis.summary && (
+              <p className="text-[11px] text-slate-400 mt-0.5">{analysis.summary}</p>
+            )}
+          </div>
+        </div>
+        {onReanalyze && (
+          <div className="flex items-center gap-2 shrink-0">
+            <input
+              type="text"
+              value={roleInput}
+              onChange={(e) => setRoleInput(e.target.value)}
+              placeholder="Change target role..."
+              className="w-44 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-indigo-500"
+            />
+            <button
+              type="button"
+              onClick={() => onReanalyze(roleInput.trim() || undefined)}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-colors"
+            >
+              Re-evaluate
+            </button>
+          </div>
+        )}
+      </div>
+
       {/* Visual Score and Radar */}
       <ScoreDisplay
         overallScore={overallScore}
