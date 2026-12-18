@@ -307,10 +307,12 @@ export const ResumesPage: React.FC = () => {
               >
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <h3 className="text-sm font-semibold text-white">{ver.version_name}</h3>
-                    <p className="text-xs text-emerald-400 mt-0.5">
-                      Match improved: {Math.round(ver.match_score_before)}% → {Math.round(ver.match_score_after)}%
-                    </p>
+                    <h3 className="text-sm font-semibold text-white">{ver.version_name || ver.title || 'Tailored Resume'}</h3>
+                    {typeof ver.match_score_before === 'number' && typeof ver.match_score_after === 'number' && (
+                      <p className="text-xs text-emerald-400 mt-0.5">
+                        Match improved: {Math.round(ver.match_score_before)}% → {Math.round(ver.match_score_after)}%
+                      </p>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -325,7 +327,7 @@ export const ResumesPage: React.FC = () => {
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
-                {ver.diff_summary?.length > 0 && (
+                {ver.diff_summary && ver.diff_summary.length > 0 && (
                   <ul className="space-y-1 text-xs text-slate-400">
                     {ver.diff_summary.slice(0, 3).map((d, i) => (
                       <li key={i}>• {d}</li>

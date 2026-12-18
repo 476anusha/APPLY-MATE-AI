@@ -38,21 +38,24 @@ export interface ResumeVersionItem {
   id: string
   resume_id: string
   target_job_id?: string | null
-  version_name: string
-  tailored_content: Record<string, unknown>
-  match_score_before: number
-  match_score_after: number
-  diff_summary: string[]
+  title?: string
+  version_name?: string
+  tailored_content?: Record<string, unknown>
+  match_score_before?: number
+  match_score_after?: number
+  diff_summary?: string[]
   created_at: string
 }
 
 export interface GeneratedDocumentItem {
   id: string
-  doc_type: string
+  doc_type?: string
+  document_type?: string
   title: string
-  content: string
-  format: string
+  content: string | Record<string, unknown>
+  format?: string
   job_id?: string | null
+  metadata?: Record<string, unknown>
   created_at: string
 }
 

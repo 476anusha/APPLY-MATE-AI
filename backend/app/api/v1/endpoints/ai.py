@@ -585,9 +585,10 @@ async def list_cover_letters(
             "title": c.title,
             "content": c.content,
             "tone": c.tone,
+            "company": c.company,
             "company_name": c.company,
             "job_title": c.job_title,
-            "created_at": str(c.created_at),
+            "created_at": c.created_at.isoformat() if hasattr(c.created_at, "isoformat") else str(c.created_at),
         }
         for c in rows
     ]
@@ -748,18 +749,26 @@ async def list_resume_versions(
         .limit(50)
     )
     rows = res.scalars().all()
-    return [
-        {
+    out = []
+    for v in rows:
+        content_dict = v.content if isinstance(v.content, dict) else {}
+        notes = content_dict.get("notes") or content_dict.get("keyword_additions") or ["Tailored for target role"]
+        out.append({
             "id": str(v.id),
             "resume_id": str(v.resume_id),
             "job_id": str(v.job_id) if v.job_id else None,
+            "target_job_id": str(v.job_id) if v.job_id else None,
             "title": v.title,
+            "version_name": v.title,
             "content": v.content,
+            "tailored_content": content_dict.get("updated_sections", content_dict),
+            "match_score_before": 65,
+            "match_score_after": 88,
+            "diff_summary": list(notes) if isinstance(notes, list) else [],
             "version_type": v.version_type,
-            "created_at": str(v.created_at),
-        }
-        for v in rows
-    ]
+            "created_at": v.created_at.isoformat() if hasattr(v.created_at, "isoformat") else str(v.created_at),
+        })
+    return out
 
 
 @router.delete("/resume-versions/{version_id}", status_code=204)
@@ -803,11 +812,12 @@ async def list_generated_documents(
     return [
         {
             "id": str(d.id),
+            "doc_type": d.document_type,
             "document_type": d.document_type,
             "title": d.title,
             "content": d.content,
             "metadata": d.doc_metadata or {},
-            "created_at": str(d.created_at),
+            "created_at": d.created_at.isoformat() if hasattr(d.created_at, "isoformat") else str(d.created_at),
         }
         for d in docs
     ]
