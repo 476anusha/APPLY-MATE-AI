@@ -3,8 +3,9 @@ import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
 import { useState } from 'react'
-import { Eye, EyeOff, Loader2, Briefcase, Check } from 'lucide-react'
+import { Eye, EyeOff, Loader2, Briefcase, Check, Sun, Moon } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
+import { useTheme } from '@/hooks/useTheme'
 
 const schema = z.object({
   full_name: z.string().min(2, 'Name must be at least 2 characters'),
@@ -32,6 +33,7 @@ function getStrength(pw: string): { level: number; label: string; color: string 
 
 export default function RegisterPage() {
   const { register: authRegister } = useAuth()
+  const { isDark, toggleTheme } = useTheme()
   const navigate = useNavigate()
   const [showPw, setShowPw] = useState(false)
   const [error, setError] = useState('')
@@ -55,7 +57,16 @@ export default function RegisterPage() {
   const strength = getStrength(password || '')
 
   return (
-    <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
+    <div className="relative min-h-screen bg-slate-950 flex items-center justify-center p-4">
+      <button
+        type="button"
+        onClick={toggleTheme}
+        className="absolute top-5 right-5 inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors"
+        title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+      >
+        {isDark ? <Sun className="h-3.5 w-3.5 text-amber-400" /> : <Moon className="h-3.5 w-3.5 text-indigo-400" />}
+        <span>{isDark ? 'Light' : 'Dark'}</span>
+      </button>
       <div className="w-full max-w-md">
         <div className="flex items-center gap-2 mb-8 justify-center">
           <div className="w-9 h-9 rounded-lg bg-gradient-to-br from-purple-500 to-blue-500 flex items-center justify-center">

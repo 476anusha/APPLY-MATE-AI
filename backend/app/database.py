@@ -94,9 +94,14 @@ async def init_db() -> None:
                 cols = {row[1] for row in res.fetchall()}
                 if "target_role" not in cols:
                     await conn.execute(text("ALTER TABLE resumes ADD COLUMN target_role VARCHAR(255)"))
+                if "file_content" not in cols:
+                    await conn.execute(text("ALTER TABLE resumes ADD COLUMN file_content BLOB"))
             else:
                 await conn.execute(
                     text("ALTER TABLE resumes ADD COLUMN IF NOT EXISTS target_role VARCHAR(255)")
+                )
+                await conn.execute(
+                    text("ALTER TABLE resumes ADD COLUMN IF NOT EXISTS file_content BYTEA")
                 )
         _db_initialized = True
 

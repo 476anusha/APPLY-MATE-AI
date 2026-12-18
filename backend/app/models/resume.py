@@ -2,7 +2,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, LargeBinary, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base
@@ -23,6 +23,7 @@ class Resume(Base):
     file_url: Mapped[str] = mapped_column(String(1024), nullable=False)
     file_type: Mapped[str] = mapped_column(String(10), nullable=False)  # pdf/docx
     file_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    file_content: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     is_default: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_parsed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     parse_status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)  # pending/processing/completed/failed

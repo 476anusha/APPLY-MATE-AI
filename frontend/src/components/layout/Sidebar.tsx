@@ -117,8 +117,8 @@ export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
                   cn(
                     'group flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all duration-200',
                     isActive
-                      ? 'bg-gradient-to-r from-purple-600/20 to-indigo-600/10 text-purple-300 border border-purple-500/20 shadow-sm'
-                      : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
+                      ? 'bg-gradient-to-r from-purple-600/20 to-indigo-600/10 text-purple-300 border border-purple-500/25 shadow-sm font-semibold'
+                      : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200 border border-transparent'
                   )
                 }
               >

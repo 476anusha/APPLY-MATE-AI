@@ -94,14 +94,39 @@ export function Topbar({ onMenuToggle }: TopbarProps) {
 
       {/* Right Action Icons */}
       <div className="flex items-center gap-2 md:gap-3">
-        {/* Theme Toggle */}
-        <button
-          onClick={toggleTheme}
-          className="p-2 rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white transition-colors"
-          title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+        {/* Theme Segmented Switch */}
+        <div
+          className="inline-flex items-center rounded-xl border border-slate-800 bg-slate-900/70 p-0.5"
+          role="group"
+          aria-label="Color theme"
         >
-          {isDark ? <Sun className="h-4.5 w-4.5" /> : <Moon className="h-4.5 w-4.5" />}
-        </button>
+          <button
+            type="button"
+            onClick={() => !isDark || toggleTheme()}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all ${
+              !isDark
+                ? 'bg-purple-600 text-white shadow-sm'
+                : 'text-slate-400 hover:text-white'
+            }`}
+            title="Light Mode"
+          >
+            <Sun className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Light</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => isDark || toggleTheme()}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all ${
+              isDark
+                ? 'bg-purple-600 text-white shadow-sm'
+                : 'text-slate-400 hover:text-white'
+            }`}
+            title="Dark Mode"
+          >
+            <Moon className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Dark</span>
+          </button>
+        </div>
 
         {/* Notification Bell */}
         <DropdownMenu>

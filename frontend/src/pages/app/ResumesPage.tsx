@@ -18,6 +18,7 @@ import {
   CheckCircle,
   Wand2,
   Trash2,
+  Download,
 } from 'lucide-react';
 
 export const ResumesPage: React.FC = () => {
@@ -37,6 +38,7 @@ export const ResumesPage: React.FC = () => {
   const [tailoredVersions, setTailoredVersions] = useState<ResumeVersionItem[]>([]);
   const [rolePromptResume, setRolePromptResume] = useState<Resume | null>(null);
   const [rolePromptValue, setRolePromptValue] = useState('');
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   // Fetch real resumes and tailored versions from backend on mount
   useEffect(() => {
@@ -193,6 +195,18 @@ export const ResumesPage: React.FC = () => {
     triggerToast('Resume removed successfully.');
   };
 
+  const handleDownloadResume = async (resume: Resume) => {
+    setDownloadingId(resume.id);
+    try {
+      await resumeService.downloadResume(resume.id, resume.file_name);
+      triggerToast(`Downloading "${resume.file_name}"`);
+    } catch {
+      triggerToast('Could not download file — please re-upload if it was saved before persistence.');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
   const handleView = (resume: Resume, defaultTab: 'analysis' | 'parsed' = 'analysis') => {
     setSelectedResume(resume);
     const tab = resume.overall_score !== undefined && resume.overall_score !== null ? defaultTab : 'parsed';
@@ -268,7 +282,9 @@ export const ResumesPage: React.FC = () => {
               onSetDefault={handleSetDefault}
               onDelete={handleDeleteClick}
               onView={handleView}
+              onDownload={handleDownloadResume}
               isAnalyzing={analyzingId === resume.id}
+              isDownloading={downloadingId === resume.id}
             />
           ))}
         </div>
@@ -452,13 +468,24 @@ export const ResumesPage: React.FC = () => {
                   </button>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => setDetailModalOpen(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
-              >
-                Close
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleDownloadResume(selectedResume)}
+                  disabled={downloadingId === selectedResume.id}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-colors disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {downloadingId === selectedResume.id ? 'Downloading...' : 'Download File'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDetailModalOpen(false)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 transition-colors"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           </div>
         </div>

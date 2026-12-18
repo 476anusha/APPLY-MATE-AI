@@ -56,4 +56,31 @@ export const resumeService = {
     const response = await api.post<Resume>(`/resumes/${id}/set-default`)
     return response.data
   },
+
+  async downloadResume(id: string, fallbackFileName: string): Promise<void> {
+    const response = await api.get(`/resumes/${id}/download`, {
+      responseType: 'blob',
+    })
+    const disposition = response.headers?.['content-disposition'] as string | undefined
+    let fileName = fallbackFileName || 'resume.pdf'
+    if (disposition) {
+      const match = disposition.match(/filename="?([^"]+)"?/i)
+      if (match?.[1]) {
+        fileName = match[1]
+      }
+    }
+    const rawContentType = response.headers?.['content-type']
+    const contentType = typeof rawContentType === 'string' ? rawContentType : 'application/octet-stream'
+    const blob = new Blob([response.data], {
+      type: contentType,
+    })
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = fileName
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.URL.revokeObjectURL(url)
+  },
 }

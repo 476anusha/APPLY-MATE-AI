@@ -14,10 +14,13 @@ import {
   Layers,
   Zap,
   Target,
+  Sun,
+  Moon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { useTheme } from '@/hooks/useTheme'
 
 const features = [
   {
@@ -156,6 +159,7 @@ const testimonials = [
 ]
 
 export default function LandingPage() {
+  const { isDark, toggleTheme } = useTheme()
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans selection:bg-purple-600 selection:text-white">
       {/* Sticky Navbar */}
@@ -186,6 +190,15 @@ export default function LandingPage() {
           </nav>
 
           <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors"
+              title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            >
+              {isDark ? <Sun className="h-3.5 w-3.5 text-amber-400" /> : <Moon className="h-3.5 w-3.5 text-indigo-400" />}
+              <span className="hidden sm:inline">{isDark ? 'Light' : 'Dark'}</span>
+            </button>
             <Link to="/auth/login">
               <Button variant="ghost" size="sm" className="text-slate-300">
                 Log in

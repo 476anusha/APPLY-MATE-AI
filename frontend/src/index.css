@@ -116,4 +116,194 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-feature-settings: "rlig" 1, "calt" 1;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* ── Polished Scrollbars ─────────────────────────────*/
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.48);
+}
+
+/* ── Comprehensive Professional Light Mode Surface & Text System ── */
+html.light body {
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+/* Surfaces */
+html.light .bg-slate-950,
+html.light .bg-slate-950\/95,
+html.light .bg-slate-950\/80,
+html.light .bg-slate-950\/50 {
+  background-color: #f8fafc !important;
+}
+
+html.light header.bg-slate-950\/80,
+html.light aside.bg-slate-950\/95 {
+  background-color: rgba(255, 255, 255, 0.92) !important;
+}
+
+html.light .bg-slate-900,
+html.light .bg-slate-900\/90,
+html.light .bg-slate-900\/80,
+html.light .bg-slate-900\/70,
+html.light .bg-slate-900\/60,
+html.light .bg-slate-900\/50,
+html.light .bg-slate-900\/40 {
+  background-color: #ffffff !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+html.light .bg-slate-800,
+html.light .bg-slate-800\/80,
+html.light .bg-slate-800\/70,
+html.light .bg-slate-800\/60,
+html.light .bg-slate-800\/50,
+html.light .bg-slate-800\/40 {
+  background-color: #f1f5f9 !important;
+}
+
+html.light .hover\:bg-slate-900:hover {
+  background-color: #f1f5f9 !important;
+}
+
+html.light .hover\:bg-slate-800:hover,
+html.light .hover\:bg-slate-800\/40:hover,
+html.light .hover\:bg-slate-700:hover {
+  background-color: #e2e8f0 !important;
+}
+
+/* Borders */
+html.light .border-slate-800,
+html.light .border-slate-800\/80,
+html.light .border-slate-800\/70,
+html.light .border-slate-800\/60,
+html.light .border-slate-700 {
+  border-color: #e2e8f0 !important;
+}
+
+html.light .divide-slate-800 > :not(:last-child) {
+  border-color: #e2e8f0 !important;
+}
+
+/* Typography inks */
+html.light .text-slate-100,
+html.light .text-slate-200 {
+  color: #0f172a !important;
+}
+
+html.light .text-slate-300 {
+  color: #334155 !important;
+}
+
+html.light .text-slate-400 {
+  color: #475569 !important;
+}
+
+html.light .text-slate-500 {
+  color: #64748b !important;
+}
+
+html.light .hover\:text-white:hover,
+html.light .hover\:text-slate-200:hover {
+  color: #0f172a !important;
+}
+
+html.light .text-white {
+  color: #0f172a !important;
+}
+
+/* Keep crisp white text inside solid brand/status buttons, avatars, & dark overlays */
+html.light .bg-purple-600,
+html.light .bg-purple-600 *,
+html.light .bg-indigo-600,
+html.light .bg-indigo-600 *,
+html.light .bg-red-600,
+html.light .bg-red-600 *,
+html.light .bg-emerald-600,
+html.light .bg-emerald-600 *,
+html.light .bg-purple-500,
+html.light .bg-purple-500 *,
+html.light .bg-gradient-to-tr .text-white,
+html.light .bg-gradient-to-br .text-white,
+html.light [class*="bg-purple-600"].text-white,
+html.light [class*="bg-indigo-600"].text-white,
+html.light [class*="bg-red-600"].text-white {
+  color: #ffffff !important;
+}
+
+/* Soft tinted banners & badges in light mode */
+html.light .from-purple-900\/30,
+html.light .from-purple-900\/40,
+html.light .from-indigo-950\/40,
+html.light .bg-indigo-950\/30,
+html.light .bg-indigo-950\/20,
+html.light .bg-purple-950\/15 {
+  background: linear-gradient(135deg, rgba(124, 58, 237, 0.08), rgba(79, 70, 229, 0.05)) !important;
+}
+
+html.light .bg-blue-900\/20 {
+  background-color: #eff6ff !important;
+  border-color: #bfdbfe !important;
+}
+html.light .text-blue-300 {
+  color: #1d4ed8 !important;
+}
+
+html.light .text-purple-300,
+html.light .text-indigo-300,
+html.light .text-indigo-200 {
+  color: #5b21b6 !important;
+}
+
+html.light .text-purple-400,
+html.light .text-indigo-400 {
+  color: #6d28d9 !important;
+}
+
+html.light .text-emerald-300,
+html.light .text-emerald-400,
+html.light .text-green-400 {
+  color: #047857 !important;
+}
+
+html.light .text-amber-300,
+html.light .text-amber-400 {
+  color: #b45309 !important;
+}
+
+html.light .text-rose-300,
+html.light .text-rose-400,
+html.light .text-red-400 {
+  color: #be123c !important;
+}
+
+html.light .bg-gradient-to-r.from-white {
+  background-image: linear-gradient(to right, #0f172a, #4338ca, #7c3aed) !important;
+}
+
+html.light .bg-gradient-to-r.from-purple-400 {
+  background-image: linear-gradient(to right, #6d28d9, #4f46e5, #7c3aed) !important;
+}
+
+/* Form inputs & placeholders in light mode */
+html.light input,
+html.light select,
+html.light textarea {
+  color: #0f172a;
+}
+html.light input::placeholder,
+html.light textarea::placeholder {
+  color: #94a3b8;
 }

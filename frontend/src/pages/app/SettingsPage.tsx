@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Loader2, User, Briefcase, CreditCard, Shield, Save, CheckCircle2 } from 'lucide-react'
+import { Loader2, User, Briefcase, CreditCard, Shield, Save, CheckCircle2, Sun, Moon, Monitor } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
+import { useTheme } from '@/hooks/useTheme'
 import { profileService, UserProfileData } from '@/services/profile.service'
 import { subscriptionService } from '@/services/subscription.service'
 import toast from '@/utils/toast'
@@ -345,6 +346,7 @@ function SubscriptionTab() {
 
 function AccountTab() {
   const { logout } = useAuth()
+  const { theme, setTheme } = useTheme()
   const [showDelete, setShowDelete] = useState(false)
   const [currentPw, setCurrentPw] = useState('')
   const [newPw, setNewPw] = useState('')
@@ -352,6 +354,40 @@ function AccountTab() {
   return (
     <div className="space-y-6">
       <div>
+        <h2 className="text-base font-semibold text-white mb-1">Appearance & Theme</h2>
+        <p className="text-xs text-slate-400 mb-3">Choose your preferred color mode across ApplyMate AI</p>
+        <div className="grid grid-cols-3 gap-3">
+          {[
+            { id: 'light' as const, label: 'Light', desc: 'Clean bright canvas', icon: Sun },
+            { id: 'dark' as const, label: 'Dark', desc: 'Deep midnight mode', icon: Moon },
+            { id: 'system' as const, label: 'System', desc: 'Match OS setting', icon: Monitor },
+          ].map((opt) => {
+            const Icon = opt.icon
+            const active = theme === opt.id
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setTheme(opt.id)
+                  toast.success(`Theme switched to ${opt.label}`)
+                }}
+                className={`flex flex-col items-start gap-1.5 rounded-xl border p-3.5 text-left transition-all ${
+                  active
+                    ? 'border-purple-500 bg-purple-600/15 ring-1 ring-purple-500/40'
+                    : 'border-slate-800 bg-slate-800/40 hover:border-slate-700'
+                }`}
+              >
+                <Icon className={`w-4 h-4 ${active ? 'text-purple-400' : 'text-slate-400'}`} />
+                <span className="text-sm font-semibold text-white">{opt.label}</span>
+                <span className="text-[11px] text-slate-400">{opt.desc}</span>
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
+      <div className="border-t border-slate-800 pt-6">
         <h2 className="text-base font-semibold text-white mb-4">Change Password</h2>
         <div className="space-y-3">
           <Field label="Current Password" value={currentPw} onChange={setCurrentPw} type="password" />

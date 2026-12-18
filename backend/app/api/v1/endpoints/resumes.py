@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, List, Optional
 
-from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Response, UploadFile, status
 from pydantic import BaseModel
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -207,9 +207,10 @@ async def upload_resume(
         title=effective_title,
         target_role=effective_role,
         file_name=file.filename or safe_name,
-        file_url=f"/uploads/{safe_name}",
+        file_url=f"/api/v1/resumes/{file_id}/download",
         file_type=file_ext,
         file_size=len(contents),
+        file_content=contents,
         is_default=False,
         is_parsed=False,
         parse_status="pending",
@@ -302,6 +303,89 @@ async def get_resume(
     extracted = ext_result.scalar_one_or_none()
 
     return _resume_to_dict(resume, extracted)
+
+
+@router.get("/{resume_id}/download")
+async def download_resume(
+    resume_id: str,
+    current_user: Any = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    """Download the stored resume binary (DB -> disk -> extracted text fallback)."""
+    from app.models.resume import Resume
+    from app.models.extracted_resume_data import ExtractedResumeData
+
+    result = await db.execute(
+        select(Resume).where(Resume.id == resume_id, Resume.user_id == str(current_user.id))
+    )
+    resume = result.scalar_one_or_none()
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found")
+
+    mime_map = {
+        "pdf": "application/pdf",
+        "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "doc": "application/msword",
+    }
+    safe_filename = os.path.basename(resume.file_name or f"{resume.title}.{resume.file_type}").replace('"', "")
+
+    # 1. Serve persisted bytes from database (works on Vercel serverless across cold starts)
+    content_bytes: Optional[bytes] = getattr(resume, "file_content", None)
+
+    # 2. Fallback to disk path if uploaded locally
+    if not content_bytes:
+        candidates = [
+            UPLOAD_DIR / f"{resume.id}.{resume.file_type}",
+            UPLOAD_DIR / os.path.basename(resume.file_url or ""),
+        ]
+        for disk_path in candidates:
+            if disk_path.is_file():
+                content_bytes = disk_path.read_bytes()
+                break
+
+    if content_bytes:
+        media_type = mime_map.get((resume.file_type or "").lower(), "application/octet-stream")
+        return Response(
+            content=content_bytes,
+            media_type=media_type,
+            headers={
+                "Content-Disposition": f'attachment; filename="{safe_filename}"',
+                "Access-Control-Expose-Headers": "Content-Disposition",
+            },
+        )
+
+    # 3. Legacy fallback for pre-migration ephemeral serverless uploads: export parsed text
+    ext_result = await db.execute(
+        select(ExtractedResumeData).where(ExtractedResumeData.resume_id == resume_id)
+    )
+    extracted = ext_result.scalar_one_or_none()
+    if extracted and (extracted.raw_text or extracted.summary or extracted.technical_skills):
+        text_parts = []
+        if extracted.raw_text:
+            text_parts.append(extracted.raw_text)
+        else:
+            if extracted.full_name:
+                text_parts.append(extracted.full_name)
+            if extracted.email or extracted.phone:
+                text_parts.append(" | ".join(filter(None, [extracted.email, extracted.phone])))
+            if extracted.summary:
+                text_parts.append(f"\nSUMMARY\n{extracted.summary}")
+            if extracted.technical_skills:
+                text_parts.append(f"\nSKILLS\n{', '.join(extracted.technical_skills)}")
+        base_name = safe_filename.rsplit(".", 1)[0]
+        return Response(
+            content="\n".join(text_parts).encode("utf-8"),
+            media_type="text/plain; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{base_name}_extracted.txt"',
+                "Access-Control-Expose-Headers": "Content-Disposition",
+            },
+        )
+
+    raise HTTPException(
+        status_code=404,
+        detail="Resume file binary is unavailable. Please re-upload this resume to store it permanently.",
+    )
 
 
 @router.put("/{resume_id}", response_model=ResumeSummary)

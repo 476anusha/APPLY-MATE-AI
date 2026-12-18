@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   MoreVertical,
   Check,
+  Download,
 } from 'lucide-react';
 
 export interface ResumeCardProps {
@@ -18,7 +19,9 @@ export interface ResumeCardProps {
   onSetDefault: (resume: Resume) => void;
   onDelete: (resume: Resume) => void;
   onView: (resume: Resume) => void;
+  onDownload: (resume: Resume) => void;
   isAnalyzing?: boolean;
+  isDownloading?: boolean;
 }
 
 function scoreColorClass(score: number) {
@@ -33,7 +36,9 @@ export const ResumeCard: React.FC<ResumeCardProps> = ({
   onSetDefault,
   onDelete,
   onView,
+  onDownload,
   isAnalyzing = false,
+  isDownloading = false,
 }) => {
   const [menuOpen, setMenuOpen] = React.useState(false);
   const displayScore = resume.overall_score;
@@ -100,16 +105,13 @@ export const ResumeCard: React.FC<ResumeCardProps> = ({
                     <Check className="w-3.5 h-3.5" /> Set as Default
                   </button>
                 )}
-                {resume.file_url && resume.file_url !== '#' && (
-                  <a
-                    href={resume.file_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 hover:text-white flex items-center gap-2"
-                  >
-                    <FileText className="w-3.5 h-3.5" /> Download File
-                  </a>
-                )}
+                <button
+                  type="button"
+                  onClick={() => { setMenuOpen(false); onDownload(resume); }}
+                  className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-800 hover:text-white flex items-center gap-2"
+                >
+                  <Download className="w-3.5 h-3.5" /> Download File
+                </button>
                 <div className="h-px bg-slate-800 my-1" />
                 <button
                   type="button"
@@ -192,6 +194,19 @@ export const ResumeCard: React.FC<ResumeCardProps> = ({
             </button>
           </>
         )}
+        <button
+          type="button"
+          onClick={() => onDownload(resume)}
+          disabled={isDownloading}
+          title="Download resume file"
+          className="p-2 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors disabled:opacity-50"
+        >
+          {isDownloading ? (
+            <span className="block w-3.5 h-3.5 border-2 border-indigo-400/30 border-t-indigo-400 rounded-full animate-spin" />
+          ) : (
+            <Download className="w-3.5 h-3.5" />
+          )}
+        </button>
       </div>
     </div>
   );

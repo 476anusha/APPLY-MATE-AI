@@ -131,14 +131,21 @@ export default function DashboardPage() {
   )
 }
 
+const STAT_COLOR_STYLES: Record<string, string> = {
+  purple: 'bg-purple-500/15 text-purple-400',
+  blue: 'bg-blue-500/15 text-blue-400',
+  green: 'bg-emerald-500/15 text-emerald-400',
+  yellow: 'bg-amber-500/15 text-amber-400',
+}
+
 function StatCard({ icon, label, value, color }: { icon: React.ReactNode; label: string; value: number; color: string }) {
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-xl p-5">
-      <div className="flex items-center gap-2 mb-3">
-        <div className={`w-8 h-8 rounded-lg bg-${color}-500/10 flex items-center justify-center`}>{icon}</div>
+    <div className="bg-slate-900 border border-slate-800 hover:border-purple-500/30 rounded-2xl p-5 transition-all">
+      <div className="flex items-center justify-between mb-3">
+        <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${STAT_COLOR_STYLES[color] || STAT_COLOR_STYLES.purple}`}>{icon}</div>
       </div>
-      <div className="text-2xl font-bold text-white">{value}</div>
-      <div className="text-xs text-slate-400 mt-0.5">{label}</div>
+      <div className="text-2xl font-bold tracking-tight text-white">{value}</div>
+      <div className="text-xs font-medium text-slate-400 mt-0.5">{label}</div>
     </div>
   )
 }
