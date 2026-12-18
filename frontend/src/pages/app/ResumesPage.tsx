@@ -20,156 +20,15 @@ import {
   Trash2,
 } from 'lucide-react';
 
-// Sample fallback resumes if backend has no records yet
-const INITIAL_DEMO_RESUMES: Resume[] = [
-  {
-    id: 'res-demo-1',
-    user_id: 'usr-1',
-    title: 'Senior Full Stack Engineer Resume (2026)',
-    file_name: 'Alex_Chen_Senior_Engineer_2026.pdf',
-    file_url: '#',
-    file_size: 245000,
-    is_default: true,
-    overall_score: 88,
-    created_at: new Date(Date.now() - 3 * 86400000).toISOString(),
-    updated_at: new Date(Date.now() - 3 * 86400000).toISOString(),
-    extracted_data: {
-      full_name: 'Alex Chen',
-      email: 'alex.chen.dev@example.com',
-      phone: '+1 (555) 234-5678',
-      location: 'San Francisco, CA (Remote)',
-      summary:
-        'Experienced Full Stack Software Engineer with 6+ years specializing in React, TypeScript, Python (FastAPI), and distributed cloud services. Passionate about developer ergonomics and performant UI architectures.',
-      skills: [
-        'React',
-        'TypeScript',
-        'Next.js',
-        'Python',
-        'FastAPI',
-        'PostgreSQL',
-        'Redis',
-        'Docker',
-        'AWS',
-        'Tailwind CSS',
-        'GraphQL',
-        'Jest / Vitest',
-      ],
-      experience: [
-        {
-          title: 'Senior Frontend Engineer',
-          company: 'Nexus Cloud Technologies',
-          location: 'San Francisco, CA',
-          start_date: 'Jan 2023',
-          current: true,
-          description:
-            'Architected client-facing web applications serving 500k+ active users. Spearheaded design system migration to Tailwind CSS and reduced initial bundle load times by 44%.',
-          highlights: [
-            'Built real-time collaboration canvas with WebSockets and Zustand',
-            'Mentored 4 junior and mid-level engineers in modern React patterns',
-          ],
-        },
-        {
-          title: 'Full Stack Software Engineer',
-          company: 'HyperScale Data Inc.',
-          location: 'Remote',
-          start_date: 'Mar 2020',
-          end_date: 'Dec 2022',
-          description:
-            'Built RESTful API services in Python FastAPI and modern analytics dashboards in React & D3.',
-          highlights: [
-            'Improved database query performance by 65% through index tuning',
-          ],
-        },
-      ],
-      education: [
-        {
-          degree: 'B.S. in Computer Science',
-          institution: 'University of California, Berkeley',
-          field_of_study: 'Computer Science',
-          start_date: '2016',
-          end_date: '2020',
-          gpa: '3.8',
-        },
-      ],
-      projects: [
-        {
-          name: 'CloudMetrics Dashboard',
-          description: 'Real-time metrics visualization platform for distributed container clusters.',
-          technologies: ['React', 'TypeScript', 'FastAPI', 'Prometheus', 'TailwindCSS'],
-          url: 'https://github.com/example/cloud-metrics',
-        },
-        {
-          name: 'Automated Job Aggregator',
-          description: 'Background web scraper and NLP keyword analyzer for tech job listings.',
-          technologies: ['Python', 'BeautifulSoup', 'PostgreSQL', 'Docker'],
-        },
-      ],
-    },
-  },
-  {
-    id: 'res-demo-2',
-    user_id: 'usr-1',
-    title: 'AI / Backend Engineer Focus',
-    file_name: 'Alex_Chen_AI_Backend_Resume.pdf',
-    file_url: '#',
-    file_size: 312000,
-    is_default: false,
-    overall_score: 72,
-    created_at: new Date(Date.now() - 10 * 86400000).toISOString(),
-    updated_at: new Date(Date.now() - 10 * 86400000).toISOString(),
-    extracted_data: {
-      full_name: 'Alex Chen',
-      email: 'alex.chen.dev@example.com',
-      location: 'San Francisco, CA',
-      summary:
-        'Backend engineer with deep focus on Python asynchronous services, LLM prompt engineering, and RAG pipelines.',
-      skills: ['Python', 'FastAPI', 'LangChain', 'OpenAI API', 'ChromaDB', 'PostgreSQL', 'Docker'],
-    },
-  },
-];
-
 export const ResumesPage: React.FC = () => {
-  const [resumes, setResumes] = useState<Resume[]>(INITIAL_DEMO_RESUMES);
-  const [isLoading, setIsLoading] = useState(false);
+  const [resumes, setResumes] = useState<Resume[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [selectedResume, setSelectedResume] = useState<Resume | null>(null);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [detailTab, setDetailTab] = useState<'parsed' | 'analysis'>('analysis');
-  const [analysisMap, setAnalysisMap] = useState<Record<string, ResumeAnalysisResponse>>({
-    'res-demo-1': {
-      resume_id: 'res-demo-1',
-      score: 88, overall_score: 88,
-      section_scores: {
-        contact_info: 98,
-        summary: 85,
-        experience: 90,
-        education: 82,
-        skills: 92,
-        formatting: 86,
-      },
-      strengths: [
-        'Clear action verbs and quantifiable results in experience descriptions',
-        'High density of relevant frontend and backend modern keywords',
-        'Professional structure cleanly parseable by ATS scanners',
-      ],
-      weaknesses: [
-        'Could include more cloud infrastructure metrics (AWS costs or uptime)',
-        'Certifications section is missing or omitted',
-      ],
-      suggestions: [
-        'Add specific metrics regarding cloud deployments or CI/CD test coverage',
-        'Link relevant public GitHub repositories or technical blog posts',
-      ],
-      ats_compatibility: {
-        score: 92,
-        keywords_found: [],
-        keywords_missing: ['Terraform', 'CI/CD Pipelines', 'Kubernetes Helm'],
-        missing_keywords: ['Terraform', 'CI/CD Pipelines', 'Kubernetes Helm'],
-        formatting_issues: [],
-      },
-    },
-  });
+  const [analysisMap, setAnalysisMap] = useState<Record<string, ResumeAnalysisResponse>>({});
 
   const [analyzingId, setAnalyzingId] = useState<string | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -190,10 +49,10 @@ export const ResumesPage: React.FC = () => {
         if (mounted && versions) {
           setTailoredVersions(versions);
         }
-        if (mounted && data && data.length > 0) {
-          setResumes(data);
+        if (mounted) {
+          setResumes(data || []);
           const initialMap: Record<string, ResumeAnalysisResponse> = {};
-          data.forEach((r) => {
+          (data || []).forEach((r) => {
             if (r.analysis) {
               initialMap[r.id] = r.analysis;
             } else if (r.overall_score !== undefined && r.overall_score !== null) {
@@ -214,8 +73,8 @@ export const ResumesPage: React.FC = () => {
           setAnalysisMap((prev) => ({ ...prev, ...initialMap }));
         }
       } catch (err) {
-        // Fallback to demo resumes if backend is offline or unauthorized
-        console.warn('Using demo resumes fallback:', err);
+        console.warn('Failed to fetch resumes:', err);
+        if (mounted) setResumes([]);
       } finally {
         if (mounted) setIsLoading(false);
       }
@@ -390,8 +249,14 @@ export const ResumesPage: React.FC = () => {
         }
       />
 
-      {/* Resumes Grid / Empty State */}
-      {resumes.length === 0 ? (
+      {/* Resumes Grid / Loading / Empty State */}
+      {isLoading ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {[1, 2].map((i) => (
+            <div key={i} className="h-52 rounded-2xl border border-slate-800 bg-slate-900/50 animate-pulse" />
+          ))}
+        </div>
+      ) : resumes.length === 0 ? (
         <div className="flex flex-col items-center justify-center p-12 text-center rounded-2xl border-2 border-dashed border-slate-800 bg-slate-900/40 space-y-4">
           <div className="w-16 h-16 rounded-2xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400">
             <FileText className="w-8 h-8" />

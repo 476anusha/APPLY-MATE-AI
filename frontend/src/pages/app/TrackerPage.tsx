@@ -7,24 +7,6 @@ import { formatRelativeDate } from '@/utils/formatters'
 import type { Application, ApplicationStatus } from '@/types'
 import toast from '@/utils/toast'
 
-// Demo applications shown when backend has no data yet
-const DEMO_APPLICATIONS: Application[] = [
-  { id: 'demo-1', user_id: 'usr', company: 'Google', job_title: 'Software Engineer III', status: 'Interview Scheduled', job_url: '#', applied_date: new Date(Date.now() - 5 * 86400000).toISOString(), created_at: new Date(Date.now() - 5 * 86400000).toISOString() },
-  { id: 'demo-2', user_id: 'usr', company: 'Microsoft', job_title: 'Full Stack Developer', status: 'Applied', job_url: '#', applied_date: new Date(Date.now() - 3 * 86400000).toISOString(), created_at: new Date(Date.now() - 3 * 86400000).toISOString() },
-  { id: 'demo-3', user_id: 'usr', company: 'Razorpay', job_title: 'Backend Engineer', status: 'Applied', job_url: '#', applied_date: new Date(Date.now() - 7 * 86400000).toISOString(), created_at: new Date(Date.now() - 7 * 86400000).toISOString() },
-  { id: 'demo-4', user_id: 'usr', company: 'Swiggy', job_title: 'React Developer', status: 'Assessment', job_url: '#', applied_date: new Date(Date.now() - 2 * 86400000).toISOString(), created_at: new Date(Date.now() - 2 * 86400000).toISOString() },
-  { id: 'demo-5', user_id: 'usr', company: 'Zomato', job_title: 'SDE-2 Backend', status: 'Interested', job_url: '#', created_at: new Date().toISOString() },
-  { id: 'demo-6', user_id: 'usr', company: 'Atlassian', job_title: 'Platform Engineer', status: 'Offer Received', job_url: '#', applied_date: new Date(Date.now() - 14 * 86400000).toISOString(), created_at: new Date(Date.now() - 14 * 86400000).toISOString() },
-  { id: 'demo-7', user_id: 'usr', company: 'Paytm', job_title: 'DevOps Engineer', status: 'Rejected', job_url: '#', applied_date: new Date(Date.now() - 10 * 86400000).toISOString(), created_at: new Date(Date.now() - 10 * 86400000).toISOString() },
-]
-
-function buildDemoKanban(): Record<string, Application[]> {
-  const kanban: Record<string, Application[]> = {}
-  APPLICATION_STATUSES.forEach(s => { kanban[s] = [] })
-  DEMO_APPLICATIONS.forEach(a => { if (kanban[a.status]) kanban[a.status].push(a) })
-  return kanban
-}
-
 export default function TrackerPage() {
   const qc = useQueryClient()
   const [view, setView] = useState<'kanban' | 'table'>('kanban')
@@ -41,10 +23,8 @@ export default function TrackerPage() {
     queryFn: () => applicationService.getApplications(),
   })
 
-  // Use demo data when backend returns empty board
-  const totalReal = Object.values(kanbanRaw ?? {}).flat().length
-  const kanban = totalReal > 0 ? kanbanRaw! : buildDemoKanban()
-  const applications = (applicationsRaw && applicationsRaw.length > 0) ? applicationsRaw : DEMO_APPLICATIONS
+  const kanban = kanbanRaw ?? {}
+  const applications = applicationsRaw ?? []
 
   const statusMutation = useMutation({
     mutationFn: ({ id, status }: { id: string; status: string }) =>
@@ -89,6 +69,15 @@ export default function TrackerPage() {
 
       {isLoading ? (
         <div className="flex items-center justify-center h-64"><Loader2 className="w-8 h-8 text-purple-400 animate-spin" /></div>
+      ) : applications.length === 0 ? (
+        <div className="bg-slate-900 border border-slate-800 rounded-xl flex flex-col items-center justify-center py-16 text-center px-4">
+          <Briefcase className="w-12 h-12 text-slate-600 mb-3" />
+          <p className="text-white font-medium mb-1">No applications tracked yet</p>
+          <p className="text-slate-400 text-sm mb-4">Add an application manually or click &ldquo;Add to Tracker&rdquo; from any job listing.</p>
+          <button onClick={() => setShowAdd(true)} className="flex items-center gap-1.5 px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white text-sm font-medium rounded-lg transition-colors">
+            <Plus className="w-4 h-4" /> Add Your First Application
+          </button>
+        </div>
       ) : view === 'kanban' ? (
         <KanbanView kanban={kanban ?? {}} onStatusChange={(id, status) => statusMutation.mutate({ id, status })} onDelete={(id) => deleteMutation.mutate(id)} onOpenNotes={setNotesApp} />
       ) : (
