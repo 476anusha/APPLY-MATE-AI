@@ -1,7 +1,7 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, MapPin, Clock, Briefcase, ExternalLink, Heart, Plus, FileText, Bot, Loader2, Target, Sparkles, CheckCircle2, AlertCircle } from 'lucide-react'
+import { ArrowLeft, MapPin, Clock, Briefcase, ExternalLink, Heart, Plus, FileText, Bot, Loader2, Target, Sparkles, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react'
 import { jobService } from '@/services/job.service'
 import { savedJobService } from '@/services/saved-job.service'
 import { applicationService } from '@/services/application.service'
@@ -10,8 +10,17 @@ import { aiService } from '@/services/ai.service'
 import { CoverLetterModal } from '@/components/shared/CoverLetterModal'
 import { ResumeTailorModal } from '@/components/shared/ResumeTailorModal'
 import { formatSalary, formatRelativeDate } from '@/utils/formatters'
-import type { JobMatchResponse } from '@/types'
+import type { JobMatchResponse, Resume } from '@/types'
 import toast from '@/utils/toast'
+
+function isResumeAnalyzed(r?: Resume) {
+  return Boolean(
+    r &&
+      (r.is_parsed ||
+        (r.overall_score !== undefined && r.overall_score !== null) ||
+        (r.parsed_skills && r.parsed_skills.length > 0))
+  )
+}
 
 export default function JobDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -27,6 +36,7 @@ export default function JobDetailPage() {
   const [tailorSuggestions, setTailorSuggestions] = useState<string[]>([])
   const [isTailoring, setIsTailoring] = useState(false)
   const [liveMatch, setLiveMatch] = useState<JobMatchResponse | null>(null)
+  const [selectedResumeId, setSelectedResumeId] = useState<string>('')
 
   const { data: job, isLoading, isError } = useQuery({
     queryKey: ['job', id],
@@ -44,24 +54,48 @@ export default function JobDetailPage() {
     queryFn: () => jobService.getJobMatches(),
   })
 
+  useEffect(() => {
+    if (resumes.length === 0) {
+      if (selectedResumeId) setSelectedResumeId('')
+      return
+    }
+    const stillExists = resumes.some((r) => r.id === selectedResumeId)
+    if (!selectedResumeId || !stillExists) {
+      const preferred =
+        resumes.find((r) => r.is_default && isResumeAnalyzed(r)) ||
+        resumes.find((r) => r.is_default) ||
+        resumes.find((r) => isResumeAnalyzed(r)) ||
+        resumes[0]
+      if (preferred) setSelectedResumeId(preferred.id)
+    }
+  }, [resumes, selectedResumeId])
+
   const primaryResume = useMemo(
     () => resumes.find((r) => r.is_default) || resumes[0],
     [resumes]
   )
 
-  const hasAnalyzedResume = Boolean(
-    primaryResume &&
-      (primaryResume.is_parsed ||
-        primaryResume.overall_score !== undefined && primaryResume.overall_score !== null ||
-        (primaryResume.parsed_skills && primaryResume.parsed_skills.length > 0))
+  const selectedResume = useMemo(
+    () => resumes.find((r) => r.id === selectedResumeId) || primaryResume,
+    [resumes, selectedResumeId, primaryResume]
   )
+
+  const hasAnalyzedResume = isResumeAnalyzed(selectedResume)
 
   const existingMatch = useMemo(
-    () => savedMatches.find((m) => m.job_id === id),
-    [savedMatches, id]
+    () =>
+      savedMatches.find(
+        (m) => m.job_id === id && (!selectedResume?.id || m.resume_id === selectedResume.id)
+      ),
+    [savedMatches, id, selectedResume?.id]
   )
 
-  const displayedMatch = liveMatch || existingMatch || null
+  const activeLiveMatch =
+    liveMatch && (!selectedResume?.id || liveMatch.resume_id === selectedResume.id)
+      ? liveMatch
+      : null
+
+  const displayedMatch = activeLiveMatch || existingMatch || null
 
   const saveMutation = useMutation({
     mutationFn: () => savedJobService.saveJob(id!),
@@ -90,7 +124,7 @@ export default function JobDetailPage() {
   })
 
   const matchMutation = useMutation({
-    mutationFn: () => jobService.matchJob(id!, primaryResume?.id),
+    mutationFn: (resumeId?: string) => jobService.matchJob(id!, resumeId),
     onSuccess: (res) => {
       setLiveMatch(res)
       qc.invalidateQueries({ queryKey: ['job-matches'] })
@@ -105,15 +139,15 @@ export default function JobDetailPage() {
   })
 
   const handleRunMatch = () => {
-    if (!primaryResume) {
+    if (!selectedResume) {
       toast.error('Upload a resume first on My Resumes to calculate a match score.')
       return
     }
     if (!hasAnalyzedResume) {
-      toast.error('Please analyze your uploaded resume first on My Resumes.')
+      toast.error(`Please analyze "${selectedResume.title}" first on My Resumes.`)
       return
     }
-    matchMutation.mutate()
+    matchMutation.mutate(selectedResume.id)
   }
 
   const handleGenerateCoverLetter = async (tone: string) => {
@@ -122,7 +156,7 @@ export default function JobDetailPage() {
     try {
       const res = await aiService.generateCoverLetter(
         job.id,
-        primaryResume?.id,
+        selectedResume?.id,
         (tone as 'professional' | 'enthusiastic' | 'concise' | 'creative') || 'professional'
       )
       setCoverLetterContent(res.content)
@@ -142,13 +176,13 @@ export default function JobDetailPage() {
 
   const handleTailorResume = async () => {
     if (!job) return
-    if (!primaryResume) {
+    if (!selectedResume) {
       toast.error('Please upload a resume first on the Resume page')
       return
     }
     setIsTailoring(true)
     try {
-      const res = await aiService.tailorResume(job.id, primaryResume.id)
+      const res = await aiService.tailorResume(job.id, selectedResume.id)
       const tailoredObj = res.tailored_resume as Record<string, any>
       const summary = tailoredObj?.tailored_summary || ''
       const bullets = Array.isArray(tailoredObj?.tailored_bullets)
@@ -243,6 +277,7 @@ export default function JobDetailPage() {
           <button
             onClick={handleRunMatch}
             disabled={matchMutation.isPending}
+            title={selectedResume ? `Calculate match using "${selectedResume.title}"` : 'Upload a resume first'}
             className="flex items-center gap-1.5 px-3 py-2 text-sm bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 rounded-lg transition-colors disabled:opacity-50"
           >
             {matchMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Target className="w-4 h-4" />}
@@ -283,9 +318,42 @@ export default function JobDetailPage() {
                 </span>
               )}
             </div>
+
+            {resumes.length > 0 && (
+              <div className="space-y-1">
+                <label htmlFor="match-resume-select" className="block text-[11px] font-medium text-slate-400">
+                  Resume to Match Against
+                </label>
+                <select
+                  id="match-resume-select"
+                  value={selectedResume?.id || ''}
+                  onChange={(e) => {
+                    setSelectedResumeId(e.target.value)
+                    setLiveMatch(null)
+                  }}
+                  className="w-full rounded-lg bg-slate-800 border border-slate-700 px-2.5 py-2 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                >
+                  {resumes.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.title}
+                      {r.target_role ? ` (${r.target_role})` : ''}
+                      {r.is_default ? ' • Default' : ''}
+                      {!isResumeAnalyzed(r) ? ' — Not analyzed' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             {displayedMatch ? (
               <div className="space-y-3 text-xs">
-                <div className="grid grid-cols-2 gap-2 text-slate-300">
+                {selectedResume && (
+                  <p className="text-[11px] text-slate-400">
+                    Matched with <span className="text-slate-200 font-medium">{selectedResume.title}</span>
+                    {selectedResume.target_role ? ` (${selectedResume.target_role})` : ''}
+                  </p>
+                )}
+                <div className="grid grid-cols-3 gap-2 text-slate-300">
                   <div className="rounded-lg bg-slate-800/70 p-2">
                     <span className="text-slate-400 block">Skills</span>
                     <span className="font-semibold text-white">{Math.round(displayedMatch.skill_score)}%</span>
@@ -294,7 +362,14 @@ export default function JobDetailPage() {
                     <span className="text-slate-400 block">Experience</span>
                     <span className="font-semibold text-white">{Math.round(displayedMatch.experience_score)}%</span>
                   </div>
+                  <div className="rounded-lg bg-slate-800/70 p-2">
+                    <span className="text-slate-400 block">Keywords</span>
+                    <span className="font-semibold text-white">{Math.round(displayedMatch.keyword_score)}%</span>
+                  </div>
                 </div>
+                {displayedMatch.explanation && (
+                  <p className="text-slate-300 leading-relaxed">{displayedMatch.explanation}</p>
+                )}
                 {displayedMatch.matched_skills?.length > 0 && (
                   <div>
                     <p className="text-emerald-400 font-medium mb-1 flex items-center gap-1">
@@ -326,8 +401,16 @@ export default function JobDetailPage() {
                 {displayedMatch.recommendations?.[0] && (
                   <p className="text-slate-400 leading-relaxed">{displayedMatch.recommendations[0]}</p>
                 )}
+                <button
+                  onClick={handleRunMatch}
+                  disabled={matchMutation.isPending || !hasAnalyzedResume}
+                  className="w-full py-2 text-xs font-medium bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 rounded-lg transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${matchMutation.isPending ? 'animate-spin' : ''}`} />
+                  {matchMutation.isPending ? 'Recalculating...' : 'Re-score Selected Resume'}
+                </button>
               </div>
-            ) : !primaryResume ? (
+            ) : !selectedResume ? (
               <div className="space-y-3">
                 <p className="text-xs text-slate-400">
                   Upload and analyze a resume first so AI Match can compare your real skills and experience against this role.
@@ -342,7 +425,7 @@ export default function JobDetailPage() {
             ) : !hasAnalyzedResume ? (
               <div className="space-y-3">
                 <p className="text-xs text-slate-400">
-                  Your resume &ldquo;{primaryResume.title}&rdquo; needs to be analyzed before we can score this job match.
+                  Your resume &ldquo;{selectedResume.title}&rdquo; needs to be analyzed before we can score this job match.
                 </p>
                 <button
                   onClick={() => navigate('/app/resumes')}
@@ -354,7 +437,7 @@ export default function JobDetailPage() {
             ) : (
               <div className="space-y-2">
                 <p className="text-xs text-slate-400">
-                  Compare this job against &ldquo;{primaryResume.title}&rdquo; to see your real fit score.
+                  Compare this job against &ldquo;{selectedResume.title}&rdquo; to see your real fit score.
                 </p>
                 <button
                   onClick={handleRunMatch}
@@ -423,6 +506,7 @@ export default function JobDetailPage() {
         onClose={() => setShowTailorModal(false)}
         jobTitle={job.title}
         company={job.company}
+        originalResumeText={selectedResume?.extracted_data?.raw_text || selectedResume?.extracted_data?.summary || undefined}
         tailoredResumeText={tailoredText}
         matchedKeywords={displayedMatch?.matched_skills || job.required_skills}
         suggestedImprovements={tailorSuggestions.length > 0 ? tailorSuggestions : undefined}

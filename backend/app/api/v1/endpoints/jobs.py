@@ -288,27 +288,34 @@ async def list_job_providers(
 
 @router.get("/matches")
 async def list_job_matches(
+    resume_id: Optional[str] = Query(None),
+    job_id: Optional[str] = Query(None),
     current_user=Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ) -> Any:
     """List persisted job match evaluations for the current user."""
     from app.models.job import Job
     from app.models.job_match import JobMatch
+    from app.models.resume import Resume
 
-    res = await db.execute(
-        select(JobMatch)
-        .where(JobMatch.user_id == str(current_user.id))
-        .order_by(JobMatch.updated_at.desc())
-        .limit(50)
-    )
+    stmt = select(JobMatch).where(JobMatch.user_id == str(current_user.id))
+    if resume_id:
+        stmt = stmt.where(JobMatch.resume_id == str(resume_id))
+    if job_id:
+        stmt = stmt.where(JobMatch.job_id == str(job_id))
+
+    res = await db.execute(stmt.order_by(JobMatch.updated_at.desc()).limit(100))
     matches = res.scalars().all()
     out = []
     for m in matches:
         job = (await db.execute(select(Job).where(Job.id == str(m.job_id)))).scalar_one_or_none()
+        resume = (await db.execute(select(Resume).where(Resume.id == str(m.resume_id)))).scalar_one_or_none()
         out.append({
             "id": str(m.id),
             "job_id": str(m.job_id),
             "resume_id": str(m.resume_id),
+            "resume_title": getattr(resume, "title", None),
+            "target_role": getattr(resume, "target_role", None),
             "job_title": getattr(job, "title", None),
             "company": getattr(job, "company", None),
             "overall_score": m.overall_score,
@@ -370,7 +377,9 @@ async def match_job(
         resume = (
             await db.execute(select(Resume).where(Resume.id == str(req.resume_id), Resume.user_id == uid))
         ).scalar_one_or_none()
-    if resume is None:
+        if resume is None:
+            raise HTTPException(status_code=404, detail="Selected resume not found.")
+    else:
         resume = (
             await db.execute(
                 select(Resume)
@@ -417,10 +426,10 @@ async def match_job(
                 ],
             )
         )
-    elif resume is not None and not profile_skills:
+    elif resume is not None:
         raise HTTPException(
             status_code=400,
-            detail="Your resume has not been analyzed yet. Please click 'Analyze with AI' on My Resumes first.",
+            detail=f"Resume '{resume.title}' has not been analyzed yet. Please click 'Analyze with AI' on My Resumes first.",
         )
 
     if not user_skills and profile_skills:
@@ -465,8 +474,11 @@ async def match_job(
     overlap_tokens = job_tokens.intersection(resume_tokens)
     keyword_score = round(min(100.0, (len(overlap_tokens) / max(min(len(job_tokens), 40), 1)) * 100.0 * 1.4), 1)
 
+    matched_req = [s for s in matched if s in raw_req]
+    matched_pref = [s for s in matched if s not in raw_req]
+
     if raw_req:
-        skill_score = round(min(100.0, (len(matched) / len(raw_req)) * 100.0), 1)
+        skill_score = round(min(100.0, (len(matched_req) / len(raw_req)) * 100.0), 1)
     else:
         skill_score = keyword_score
 
@@ -486,7 +498,8 @@ async def match_job(
     )
 
     if raw_req:
-        explanation = f"Your resume matches {len(matched)} of {len(raw_req)} required skills for {job.title} at {job.company}."
+        pref_note = f" and {len(matched_pref)} preferred" if matched_pref else ""
+        explanation = f"Your resume matches {len(matched_req)} of {len(raw_req)} required skills{pref_note} for {job.title} at {job.company}."
     else:
         explanation = f"Evaluated profile and keyword alignment ({keyword_score:.0f}%) for {job.title} at {job.company}."
 
@@ -542,6 +555,8 @@ async def match_job(
     return {
         "job_id": str(job.id),
         "resume_id": str(resume.id) if resume else req.resume_id,
+        "resume_title": resume.title if resume else None,
+        "target_role": getattr(resume, "target_role", None) if resume else None,
         "overall_score": overall_score,
         "skill_score": skill_score,
         "experience_score": experience_score,

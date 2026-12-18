@@ -14,6 +14,8 @@ export interface PersistedJobMatch {
   id: string
   job_id: string
   resume_id: string
+  resume_title?: string | null
+  target_role?: string | null
   job_title: string
   company: string
   overall_score: number

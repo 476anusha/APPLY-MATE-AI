@@ -351,6 +351,10 @@ export interface JobSearchParams {
 }
 
 export interface JobMatchResponse {
+  job_id?: string
+  resume_id?: string | null
+  resume_title?: string | null
+  target_role?: string | null
   overall_score: number
   skill_score: number
   experience_score: number

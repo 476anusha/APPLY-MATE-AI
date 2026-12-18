@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { Search, Filter, MapPin, Clock, Briefcase, Heart, ExternalLink, Database, Target, RefreshCw } from 'lucide-react'
-import { jobService } from '@/services/job.service'
+import { jobService, type PersistedJobMatch } from '@/services/job.service'
+import { resumeService } from '@/services/resume.service'
 import { savedJobService } from '@/services/saved-job.service'
 import { useDebounce } from '@/hooks/useDebounce'
 import { formatSalary, formatRelativeDate } from '@/utils/formatters'
@@ -18,6 +19,7 @@ export default function JobsPage() {
   const [expLevel, setExpLevel] = useState('')
   const [page, setPage] = useState(1)
   const [showFilters, setShowFilters] = useState(false)
+  const [selectedResumeFilter, setSelectedResumeFilter] = useState('')
   const debouncedQ = useDebounce(q, 400)
 
   const { data, isLoading, isError } = useQuery({
@@ -32,13 +34,25 @@ export default function JobsPage() {
     staleTime: 60000,
   })
 
+  const { data: resumes = [] } = useQuery({
+    queryKey: ['resumes'],
+    queryFn: () => resumeService.getResumes(),
+    staleTime: 60000,
+  })
+
   const { data: jobMatches = [] } = useQuery({
     queryKey: ['job-matches'],
     queryFn: () => jobService.getJobMatches(),
     staleTime: 30000,
   })
 
-  const matchScoreByJobId = new Map(jobMatches.map((m) => [m.job_id, m.overall_score]))
+  const matchByJobId = new Map<string, PersistedJobMatch>()
+  for (const m of jobMatches) {
+    if (selectedResumeFilter && m.resume_id !== selectedResumeFilter) continue
+    if (!matchByJobId.has(m.job_id)) {
+      matchByJobId.set(m.job_id, m)
+    }
+  }
 
   const saveMutation = useMutation({
     mutationFn: (jobId: string) => savedJobService.saveJob(jobId),
@@ -161,11 +175,30 @@ export default function JobsPage() {
               ))}
             </div>
           )}
-          {jobMatches.length > 0 && (
-            <span className="inline-flex items-center gap-1.5 text-emerald-300 font-medium">
-              <Target className="w-3.5 h-3.5" />
-              {jobMatches.length} AI Job Match{jobMatches.length !== 1 ? 'es' : ''} saved
-            </span>
+          {(jobMatches.length > 0 || resumes.length > 0) && (
+            <div className="flex flex-wrap items-center gap-3">
+              {resumes.length > 0 && (
+                <select
+                  aria-label="Filter match scores by resume"
+                  value={selectedResumeFilter}
+                  onChange={(e) => setSelectedResumeFilter(e.target.value)}
+                  className="rounded-lg bg-slate-800 border border-slate-700 px-2.5 py-1 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-purple-500"
+                >
+                  <option value="">All Resumes (Latest Match)</option>
+                  {resumes.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      Resume: {r.title}{r.target_role ? ` (${r.target_role})` : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {jobMatches.length > 0 && (
+                <span className="inline-flex items-center gap-1.5 text-emerald-300 font-medium">
+                  <Target className="w-3.5 h-3.5" />
+                  {matchByJobId.size} AI Job Match{matchByJobId.size !== 1 ? 'es' : ''}
+                </span>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -193,7 +226,7 @@ export default function JobsPage() {
             <JobCard
               key={job.id}
               job={job}
-              savedMatchScore={matchScoreByJobId.get(job.id)}
+              savedMatch={matchByJobId.get(job.id)}
               onSave={() => saveMutation.mutate(job.id)}
               onView={() => navigate(`/app/jobs/${job.id}`)}
             />
@@ -213,7 +246,7 @@ export default function JobsPage() {
   )
 }
 
-function JobCard({ job, savedMatchScore, onSave, onView }: { job: Job; savedMatchScore?: number; onSave: () => void; onView: () => void }) {
+function JobCard({ job, savedMatch, onSave, onView }: { job: Job; savedMatch?: PersistedJobMatch; onSave: () => void; onView: () => void }) {
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 hover:border-slate-700 transition-all flex flex-col gap-3">
       <div className="flex items-start justify-between gap-2">
@@ -222,9 +255,12 @@ function JobCard({ job, savedMatchScore, onSave, onView }: { job: Job; savedMatc
           <p className="text-slate-400 text-xs mt-0.5">{job.company}</p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          {typeof savedMatchScore === 'number' && (
-            <span className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
-              {Math.round(savedMatchScore)}% match
+          {savedMatch && (
+            <span
+              title={savedMatch.resume_title ? `Matched with: ${savedMatch.resume_title}` : undefined}
+              className="rounded-full bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-300"
+            >
+              {Math.round(savedMatch.overall_score)}% match
             </span>
           )}
           <button onClick={onSave} className="text-slate-500 hover:text-red-400 transition-colors flex-shrink-0 mt-0.5">
