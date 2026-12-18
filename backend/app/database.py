@@ -37,6 +37,9 @@ def _normalize_db_url(raw_url: str) -> tuple[str, dict]:
         query.pop("channel_binding", None)
         if ssl_modes and ssl_modes[0] in ("require", "verify-ca", "verify-full"):
             connect_args["ssl"] = "require"
+        # Prevent asyncpg prepared-statement cache conflicts with PgBouncer / serverless poolers
+        if os.getenv("VERCEL") or ":6543" in url or "-pooler" in url or "pooler.supabase.com" in url:
+            connect_args["statement_cache_size"] = 0
         clean_query = urlencode(query, doseq=True)
         url = urlunparse(parsed._replace(query=clean_query))
 

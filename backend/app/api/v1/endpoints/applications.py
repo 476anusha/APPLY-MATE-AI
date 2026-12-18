@@ -92,6 +92,14 @@ async def get_kanban(
     return kanban
 
 
+def _parse_iso_dt(value: Optional[str]) -> Optional[datetime]:
+    """Parse ISO date/datetime strings as timezone-aware UTC for Postgres/SQLite."""
+    if not value:
+        return None
+    dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
 @router.post("", status_code=201)
 @router.post("/", status_code=201)
 async def create_application(
@@ -110,9 +118,9 @@ async def create_application(
         job_title=req.job_title,
         job_url=req.job_url,
         status=req.status,
-        applied_date=datetime.fromisoformat(req.applied_date) if req.applied_date else None,
-        deadline=datetime.fromisoformat(req.deadline) if req.deadline else None,
-        interview_date=datetime.fromisoformat(req.interview_date) if req.interview_date else None,
+        applied_date=_parse_iso_dt(req.applied_date),
+        deadline=_parse_iso_dt(req.deadline),
+        interview_date=_parse_iso_dt(req.interview_date),
         recruiter_name=req.recruiter_name,
         recruiter_email=req.recruiter_email,
         salary_offered=req.salary_offered,
@@ -144,7 +152,7 @@ async def update_application(
     app_obj = await _get_app_or_404(app_id, str(current_user.id), db)
     for field, value in req.model_dump(exclude_none=True).items():
         if field in ("applied_date", "deadline", "interview_date") and value:
-            value = datetime.fromisoformat(value)
+            value = _parse_iso_dt(value)
         setattr(app_obj, field, value)
     await db.commit()
     await db.refresh(app_obj)

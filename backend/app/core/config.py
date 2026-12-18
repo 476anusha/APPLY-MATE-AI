@@ -1,16 +1,14 @@
 import os
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
 
-def _default_database_url() -> str:
-    """Use writable /tmp SQLite on Vercel when DATABASE_URL is not configured."""
-    if os.getenv("VERCEL"):
-        return "sqlite+aiosqlite:////tmp/applymate.db"
-    return "sqlite+aiosqlite:///./applymate.db"
-
-
 class Settings(BaseSettings):
-    DATABASE_URL: str = _default_database_url()
+    DATABASE_URL: str = ""
+    POSTGRES_URL: str = ""
+    POSTGRES_URL_NON_POOLING: str = ""
+    STORAGE_DATABASE_URL: str = ""
+    STORAGE_POSTGRES_URL: str = ""
     JWT_SECRET_KEY: str = "change-me-in-production"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
@@ -27,6 +25,25 @@ class Settings(BaseSettings):
     ARBEITNOW_API_URL: str = "https://www.arbeitnow.com/api/job-board-api"
     FRONTEND_URL: str = "http://localhost:5173"
     ENVIRONMENT: str = "development"
+
+    @model_validator(mode="after")
+    def _resolve_database_url(self) -> "Settings":
+        """Fall back across Neon/Vercel Postgres env vars before local/tmp SQLite."""
+        resolved = (
+            self.DATABASE_URL
+            or self.POSTGRES_URL
+            or self.POSTGRES_URL_NON_POOLING
+            or self.STORAGE_DATABASE_URL
+            or self.STORAGE_POSTGRES_URL
+            or ""
+        ).strip()
+        if not resolved:
+            if os.getenv("VERCEL"):
+                resolved = "sqlite+aiosqlite:////tmp/applymate.db"
+            else:
+                resolved = "sqlite+aiosqlite:///./applymate.db"
+        self.DATABASE_URL = resolved
+        return self
 
     class Config:
         env_file = ".env"
