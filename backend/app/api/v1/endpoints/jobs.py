@@ -351,10 +351,13 @@ async def match_job(
     current_user=Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ) -> Any:
-    """Calculate match score against the user's resume and persist in `job_matches`."""
+    """Calculate genuine match score against user's analyzed resume (or career profile) and persist in `job_matches`."""
+    import re
+    from app.integrations.job_providers.base import NON_SKILL_TAGS, extract_job_skills
     from app.models.extracted_resume_data import ExtractedResumeData
     from app.models.job_match import JobMatch
     from app.models.resume import Resume
+    from app.models.user_profile import UserProfile
     from app.utils.db_helpers import create_notification, ensure_job_record, record_usage
 
     job = await ensure_job_record(db, req.job_id)
@@ -377,44 +380,119 @@ async def match_job(
             )
         ).scalar_one_or_none()
 
-    req_skills = list(job.required_skills or [])
-    pref_skills = list(job.preferred_skills or [])
-    all_target = req_skills + [s for s in pref_skills if s not in req_skills]
+    ext = None
+    if resume is not None:
+        ext = (
+            await db.execute(select(ExtractedResumeData).where(ExtractedResumeData.resume_id == str(resume.id)))
+        ).scalar_one_or_none()
+
+    profile = (
+        await db.execute(select(UserProfile).where(UserProfile.user_id == uid))
+    ).scalar_one_or_none()
+    profile_skills = list(getattr(profile, "skills", None) or []) if profile else []
+
+    if resume is None and not profile_skills:
+        raise HTTPException(
+            status_code=400,
+            detail="No resume uploaded yet. Please upload and analyze your resume first (or add skills in Settings -> Career) to calculate an accurate match score.",
+        )
 
     user_skills: List[str] = []
     has_edu = False
     exp_count = 0
-    if resume:
-        ext = (
-            await db.execute(select(ExtractedResumeData).where(ExtractedResumeData.resume_id == str(resume.id)))
-        ).scalar_one_or_none()
-        if ext:
-            user_skills = list(ext.technical_skills or [])
-            has_edu = bool(ext.education)
-            exp_count = len(ext.experience or [])
+    resume_text = ""
 
-    user_skills_lower = {s.lower() for s in user_skills}
-    matched = [s for s in all_target if s.lower() in user_skills_lower]
-    missing = [s for s in req_skills if s.lower() not in user_skills_lower]
+    if ext is not None:
+        user_skills = list(ext.technical_skills or []) + list(ext.soft_skills or [])
+        has_edu = bool(ext.education)
+        exp_count = len(ext.experience or [])
+        resume_text = " ".join(
+            filter(
+                None,
+                [
+                    getattr(resume, "target_role", None),
+                    ext.summary,
+                    ext.raw_text,
+                    " ".join(user_skills),
+                ],
+            )
+        )
+    elif resume is not None and not profile_skills:
+        raise HTTPException(
+            status_code=400,
+            detail="Your resume has not been analyzed yet. Please click 'Analyze with AI' on My Resumes first.",
+        )
 
-    skill_score = round((len(matched) / max(len(req_skills), 1)) * 100, 1) if user_skills else 68.0
-    skill_score = min(100.0, max(35.0, skill_score))
-    experience_score = float(min(95, 55 + exp_count * 15))
-    education_score = 85.0 if has_edu else 70.0
-    keyword_score = round(min(100.0, (len(matched) / max(len(all_target), 1)) * 100 + 25), 1)
+    if not user_skills and profile_skills:
+        user_skills = profile_skills
+        resume_text = " ".join(user_skills)
+
+    if resume is not None and ext is not None and not user_skills and not (ext.raw_text or "").strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Your resume needs to be analyzed before matching. Click 'Analyze with AI' on My Resumes first.",
+        )
+
+    # Filter out non-skill labels like "Remote" and enrich skills from job title/description if needed
+    raw_req = [s for s in (job.required_skills or []) if str(s).strip().lower() not in NON_SKILL_TAGS]
+    raw_pref = [s for s in (job.preferred_skills or []) if str(s).strip().lower() not in NON_SKILL_TAGS]
+    if not raw_req:
+        raw_req = extract_job_skills(f"{job.title}\n{job.description}")
+    all_target = raw_req + [s for s in raw_pref if s not in raw_req]
+
+    user_skills_lower = {s.strip().lower() for s in user_skills if isinstance(s, str) and s.strip()}
+    resume_text_lower = resume_text.lower()
+
+    matched: List[str] = []
+    missing: List[str] = []
+    for target in all_target:
+        tl = target.lower()
+        if tl in user_skills_lower or (len(tl) >= 3 and re.search(r"\b" + re.escape(tl) + r"\b", resume_text_lower)):
+            matched.append(target)
+        elif target in raw_req:
+            missing.append(target)
+
+    # Real domain/keyword overlap between job text and resume text
+    stop_words = {"with", "from", "that", "this", "have", "will", "your", "team", "work", "experience", "role", "years", "using"}
+    job_tokens = {
+        w for w in re.findall(r"\b[a-zA-Z]{4,}\b", f"{job.title} {job.description[:1500]}".lower())
+        if w not in stop_words
+    }
+    resume_tokens = {
+        w for w in re.findall(r"\b[a-zA-Z]{4,}\b", resume_text_lower)
+        if w not in stop_words
+    }
+    overlap_tokens = job_tokens.intersection(resume_tokens)
+    keyword_score = round(min(100.0, (len(overlap_tokens) / max(min(len(job_tokens), 40), 1)) * 100.0 * 1.4), 1)
+
+    if raw_req:
+        skill_score = round(min(100.0, (len(matched) / len(raw_req)) * 100.0), 1)
+    else:
+        skill_score = keyword_score
+
+    # Compare experience against job seniority
+    req_level = (job.experience_level or "mid").lower()
+    if req_level == "senior":
+        experience_score = float(min(95, 25 + exp_count * 22))
+    elif req_level == "entry":
+        experience_score = float(min(95, 60 + exp_count * 15))
+    else:
+        experience_score = float(min(95, 35 + exp_count * 22))
+
+    education_score = 85.0 if has_edu else 50.0
     overall_score = round(
         skill_score * 0.45 + experience_score * 0.25 + education_score * 0.15 + keyword_score * 0.15,
         1,
     )
 
-    explanation = (
-        f"Your resume matches {len(matched)} of {len(req_skills)} required skills for {job.title} at {job.company}."
-        if user_skills
-        else f"Calculated baseline match for {job.title} at {job.company}. Upload & analyze a resume for skill-specific scoring."
-    )
+    if raw_req:
+        explanation = f"Your resume matches {len(matched)} of {len(raw_req)} required skills for {job.title} at {job.company}."
+    else:
+        explanation = f"Evaluated profile and keyword alignment ({keyword_score:.0f}%) for {job.title} at {job.company}."
+
     recommendations = [
-        *( [f"Highlight hands-on work with {', '.join(missing[:3])}"] if missing else ["Strong skill alignment — tailor your summary bullets to mirror this JD"]),
-        "Add measurable metrics to recent projects or internships",
+        *([f"Develop or highlight experience with {', '.join(missing[:3])}"] if missing else ["Strong skill alignment — tailor your summary bullets to mirror this role"]),
+        "Include quantifiable project metrics relevant to this role",
     ]
 
     if resume:

@@ -49,6 +49,13 @@ export default function JobDetailPage() {
     [resumes]
   )
 
+  const hasAnalyzedResume = Boolean(
+    primaryResume &&
+      (primaryResume.is_parsed ||
+        primaryResume.overall_score !== undefined && primaryResume.overall_score !== null ||
+        (primaryResume.parsed_skills && primaryResume.parsed_skills.length > 0))
+  )
+
   const existingMatch = useMemo(
     () => savedMatches.find((m) => m.job_id === id),
     [savedMatches, id]
@@ -91,8 +98,23 @@ export default function JobDetailPage() {
       qc.invalidateQueries({ queryKey: ['notifications'] })
       toast.success(`Job Match calculated: ${Math.round(res.overall_score)}%`)
     },
-    onError: () => toast.error('Could not compute match score right now'),
+    onError: (err: any) => {
+      const msg = err?.response?.data?.detail || 'Please upload and analyze a resume first to compute job match.'
+      toast.error(msg)
+    },
   })
+
+  const handleRunMatch = () => {
+    if (!primaryResume) {
+      toast.error('Upload a resume first on My Resumes to calculate a match score.')
+      return
+    }
+    if (!hasAnalyzedResume) {
+      toast.error('Please analyze your uploaded resume first on My Resumes.')
+      return
+    }
+    matchMutation.mutate()
+  }
 
   const handleGenerateCoverLetter = async (tone: string) => {
     if (!job) return
@@ -219,7 +241,7 @@ export default function JobDetailPage() {
             <Bot className="w-4 h-4" /> Tailor Resume
           </button>
           <button
-            onClick={() => matchMutation.mutate()}
+            onClick={handleRunMatch}
             disabled={matchMutation.isPending}
             className="flex items-center gap-1.5 px-3 py-2 text-sm bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 rounded-lg transition-colors disabled:opacity-50"
           >
@@ -305,13 +327,37 @@ export default function JobDetailPage() {
                   <p className="text-slate-400 leading-relaxed">{displayedMatch.recommendations[0]}</p>
                 )}
               </div>
+            ) : !primaryResume ? (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-400">
+                  Upload and analyze a resume first so AI Match can compare your real skills and experience against this role.
+                </p>
+                <button
+                  onClick={() => navigate('/app/resumes')}
+                  className="w-full py-2 text-xs font-medium bg-purple-600 hover:bg-purple-500 text-white rounded-lg transition-colors"
+                >
+                  Upload Resume First
+                </button>
+              </div>
+            ) : !hasAnalyzedResume ? (
+              <div className="space-y-3">
+                <p className="text-xs text-slate-400">
+                  Your resume &ldquo;{primaryResume.title}&rdquo; needs to be analyzed before we can score this job match.
+                </p>
+                <button
+                  onClick={() => navigate('/app/resumes')}
+                  className="w-full py-2 text-xs font-medium bg-purple-600 hover:bg-purple-500 text-white rounded-lg transition-colors"
+                >
+                  Analyze Resume on My Resumes
+                </button>
+              </div>
             ) : (
               <div className="space-y-2">
                 <p className="text-xs text-slate-400">
-                  Compare this job against {primaryResume ? `"${primaryResume.title}"` : 'your profile & resume'} to see your fit score.
+                  Compare this job against &ldquo;{primaryResume.title}&rdquo; to see your real fit score.
                 </p>
                 <button
-                  onClick={() => matchMutation.mutate()}
+                  onClick={handleRunMatch}
                   disabled={matchMutation.isPending}
                   className="w-full py-2 text-xs font-medium bg-purple-600 hover:bg-purple-500 text-white rounded-lg transition-colors disabled:opacity-50"
                 >

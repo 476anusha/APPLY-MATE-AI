@@ -28,15 +28,27 @@ def clean_job_html(raw_html: str) -> str:
     return text.strip()
 
 
+NON_SKILL_TAGS = {
+    "remote", "hybrid", "onsite", "on-site", "full-time", "full time", "part-time", "part time",
+    "contract", "internship", "freelance", "permanent", "temporary", "berlin", "munich",
+    "hamburg", "germany", "europe", "worldwide", "usa", "uk", "india", "anywhere", "english",
+    "german", "entry level", "mid level", "senior level", "junior", "senior",
+}
+
+
 def extract_job_skills(text: str, seed_tags: List[str] | None = None) -> List[str]:
-    """Combine provider tags with skills detected in the job title/description."""
+    """Combine provider tags (excluding non-skill work-type/location labels) with skills found in text."""
     seen: set[str] = set()
     skills: List[str] = []
     for tag in seed_tags or []:
         clean = str(tag).strip()
-        if clean and len(clean) <= 32 and clean.lower() not in seen:
-            seen.add(clean.lower())
-            skills.append(clean)
+        if not clean or len(clean) > 32:
+            continue
+        low = clean.lower()
+        if low in NON_SKILL_TAGS or low in seen:
+            continue
+        seen.add(low)
+        skills.append(clean)
     lower_text = (text or "").lower()
     for skill in COMMON_JOB_SKILLS:
         if skill.lower() in seen:
