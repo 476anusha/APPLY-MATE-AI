@@ -104,46 +104,16 @@ async def save_job(
     current_user: Any = Depends(get_current_active_user),
     db: AsyncSession = Depends(get_db),
 ) -> Any:
-    """Save a job for future reference. Supports both DB jobs and demo jobs."""
-    from datetime import datetime, timezone
-    from app.api.v1.endpoints.jobs import DEMO_JOBS
+    """Save a job for future reference."""
     from app.models.saved_job import SavedJob
-    from app.models.job import Job
+    from app.utils.db_helpers import create_notification, ensure_job_record
 
     job_id = str(req.job_id)
 
-    # Verify job exists in DB, or materialize from DEMO_JOBS
-    job_result = await db.execute(select(Job).where(Job.id == job_id))
-    job = job_result.scalar_one_or_none()
+    # Verify job exists in DB
+    job = await ensure_job_record(db, job_id)
     if not job:
-        demo = next((j for j in DEMO_JOBS if j["id"] == job_id), None)
-        if not demo:
-            raise HTTPException(status_code=404, detail="Job not found")
-        posted_str = str(demo.get("posted_at") or "2026-11-01T00:00:00Z").replace("Z", "+00:00")
-        job = Job(
-            id=demo["id"],
-            external_id=demo.get("external_id", demo["id"]),
-            provider=demo.get("provider", "demo"),
-            title=demo["title"],
-            company=demo["company"],
-            company_logo_url=demo.get("company_logo_url"),
-            location=demo["location"],
-            is_remote=demo.get("is_remote", False),
-            work_type=demo.get("work_type", "remote"),
-            employment_type=demo.get("employment_type", "full-time"),
-            experience_level=demo.get("experience_level", "entry"),
-            salary_min=demo.get("salary_min"),
-            salary_max=demo.get("salary_max"),
-            salary_currency=demo.get("salary_currency", "INR"),
-            description=demo.get("description", ""),
-            preferred_skills=demo.get("preferred_skills", []),
-            required_skills=demo.get("required_skills", []),
-            application_url=demo.get("application_url", "https://example.com"),
-            posted_at=datetime.fromisoformat(posted_str),
-            is_active=True,
-        )
-        db.add(job)
-        await db.flush()
+        raise HTTPException(status_code=404, detail="Job not found")
 
     # Check for duplicate
     existing = await db.execute(

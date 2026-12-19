@@ -11,6 +11,7 @@ from app.integrations.job_providers.base import (
     clean_job_html,
     extract_job_skills,
     infer_experience_level,
+    is_likely_english,
 )
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,8 @@ class AdzunaJobProvider(BaseJobProvider):
                     company = (item.get("company") or {}).get("display_name") or "Hiring Company"
                     loc_display = (item.get("location") or {}).get("display_name") or self.country.upper()
                     plain_desc = clean_job_html(item.get("description") or "")
+                    if not is_likely_english(plain_desc, title):
+                        continue
 
                     sal_min = item.get("salary_min")
                     sal_max = item.get("salary_max")

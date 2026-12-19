@@ -68,6 +68,57 @@ def infer_experience_level(title: str, description: str = "") -> str:
     return "mid"
 
 
+_EN_STOPWORDS = {
+    "the", "and", "with", "for", "you", "your", "our", "we", "are", "will", "this", "that",
+    "from", "have", "has", "team", "work", "experience", "skills", "role", "responsibilities",
+    "requirements", "about", "company", "benefits", "join", "looking", "build", "develop",
+    "support", "manage", "candidate", "strong", "engineering", "product", "business",
+}
+
+_NON_EN_STOPWORDS = {
+    # German
+    "und", "der", "die", "das", "mit", "für", "fuer", "wir", "sie", "ihre", "ihr", "uns",
+    "unser", "unsere", "aufgaben", "qualifikation", "qualifikationen", "profil", "über", "ueber",
+    "bewerbung", "bewerben", "bereich", "sowie", "werden", "können", "koennen", "erfahrung",
+    "kenntnisse", "bei", "zum", "zur", "einen", "eine", "einem", "einer", "als", "sind", "ist",
+    "auch", "noch", "durch", "dass", "oder", "sehr", "bitte", "gehalt", "unternehmen",
+    "standort", "vollzeit", "teilzeit", "abgeschlossenes", "studium", "gute", "deutsch",
+    "gesucht", "mitarbeiter", "geschäftsführer", "vertrieb", "baubranche", "angebot",
+    # French
+    "nous", "vous", "avec", "pour", "dans", "une", "des", "les", "votre", "notre",
+    "expérience", "compétences", "poste", "entreprise", "recherche",
+    # Spanish
+    "para", "con", "una", "los", "las", "tus", "nuestro", "experiencia", "requisitos", "empresa",
+    # Dutch
+    "voor", "met", "een", "het", "van", "wij", "jouw", "onze", "ervaring",
+}
+
+
+def is_likely_english(description: str, title: str = "") -> bool:
+    """Return True when the job description (and title) appears to be written in English."""
+    desc = (description or "").strip()
+    sample = desc[:4000] if len(desc) >= 30 else f"{title} {desc}".strip()
+    if not sample:
+        return True
+
+    low = sample.lower()
+    words = re.findall(r"[a-zäöüßéèêàáíóúñ]+", low)
+    if not words:
+        return True
+
+    en_hits = sum(1 for w in words if w in _EN_STOPWORDS)
+    non_en_hits = sum(1 for w in words if w in _NON_EN_STOPWORDS)
+    umlaut_count = sum(low.count(ch) for ch in ("ä", "ö", "ü", "ß"))
+
+    if non_en_hits >= 3 and non_en_hits >= en_hits:
+        return False
+    if umlaut_count >= 2 and non_en_hits >= 2 and en_hits < non_en_hits * 2:
+        return False
+    if non_en_hits >= 2 and en_hits == 0:
+        return False
+    return True
+
+
 class BaseJobProvider(ABC):
     """Abstract interface that all external job providers must implement."""
 

@@ -11,6 +11,7 @@ from app.integrations.job_providers.base import (
     clean_job_html,
     extract_job_skills,
     infer_experience_level,
+    is_likely_english,
 )
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,8 @@ class ArbeitnowJobProvider(BaseJobProvider):
 
                     title = item.get("title") or ""
                     plain_desc = clean_job_html(item.get("description") or "")
+                    if not is_likely_english(plain_desc, title):
+                        continue
                     tags = [str(t) for t in (item.get("tags") or []) if t]
                     company = item.get("company_name") or "Tech Company"
 

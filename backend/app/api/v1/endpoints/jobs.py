@@ -185,21 +185,26 @@ async def search_jobs(
     db: AsyncSession = Depends(get_db),
 ) -> Any:
     """Fetch live jobs from configured providers (Adzuna, Remotive, Arbeitnow) and query DB."""
+    from app.integrations.job_providers.base import is_likely_english
     from app.models.job import Job
     from app.utils.db_helpers import ensure_default_job_providers
 
     await ensure_default_job_providers(db)
     await db.commit()
 
-    # Fetch live listings from APIs on page 1, search queries, forced refresh, or empty DB
-    existing_live_count = len(
-        (
-            await db.execute(
-                select(Job.id).where(Job.provider != "demo", Job.is_active.is_(True)).limit(5)
-            )
-        ).scalars().all()
+    # Fetch live English listings from APIs on page 1, search queries, forced refresh, or <5 English DB jobs
+    recent_rows = (
+        await db.execute(
+            select(Job.id, Job.title, Job.description)
+            .where(Job.provider != "demo", Job.is_active.is_(True))
+            .order_by(desc(Job.posted_at))
+            .limit(100)
+        )
+    ).all()
+    english_live_count = sum(
+        1 for row in recent_rows if is_likely_english(row.description or "", row.title or "")
     )
-    if refresh or existing_live_count < 5 or (page == 1 and (q or location)):
+    if refresh or english_live_count < 5 or (page == 1 and (q or location)):
         await _sync_live_jobs_to_db(
             db,
             query=(q or "").strip(),
@@ -232,6 +237,7 @@ async def search_jobs(
         stmt = stmt.where(Job.salary_min <= salary_max)
 
     all_matching = (await db.execute(stmt.order_by(desc(Job.posted_at)))).scalars().all()
+    all_matching = [j for j in all_matching if is_likely_english(j.description or "", j.title or "")]
     total = len(all_matching)
     skip = (page - 1) * size
     paginated = [_serialize_job(j) for j in all_matching[skip : skip + size]]
@@ -332,14 +338,56 @@ async def list_job_matches(
     return out
 
 
+async def _translate_job_to_english_if_needed(db: AsyncSession, job: Any) -> None:
+    """Translate a legacy non-English DB job description into English and cache it when AI is configured."""
+    from app.integrations.ai.factory import get_ai_provider
+    from app.integrations.job_providers.base import is_likely_english
+
+    desc_text = (getattr(job, "description", None) or "").strip()
+    title_text = (getattr(job, "title", None) or "").strip()
+    if not desc_text or is_likely_english(desc_text, title_text):
+        return
+
+    ai = get_ai_provider()
+    system_prompt = (
+        "Translate the following job description accurately into clear, natural English. "
+        "Preserve paragraph breaks and bullet points. Output ONLY the translated text with no preamble or commentary."
+    )
+    translated = ""
+    try:
+        if hasattr(ai, "_call_gemini") and getattr(ai, "_client", None) is not None:
+            translated = await asyncio.to_thread(
+                ai._call_gemini,
+                desc_text[:8000],
+                system_instruction=system_prompt,
+                retries=0,
+            )
+        elif hasattr(ai, "_call_openai") and getattr(ai, "client", None) is not None:
+            translated = await asyncio.to_thread(
+                ai._call_openai,
+                desc_text[:8000],
+                system_instruction=system_prompt,
+            )
+    except Exception as exc:
+        logger.warning("Failed to translate job %s to English: %s", getattr(job, "id", ""), exc)
+        return
+
+    translated = (translated or "").strip()
+    if translated and is_likely_english(translated, title_text):
+        job.description = translated
+        await db.commit()
+        await db.refresh(job)
+
+
 @router.get("/{job_id}")
 async def get_job(job_id: str, db: AsyncSession = Depends(get_db)) -> Any:
-    """Get a single live job by ID from DB."""
+    """Get a single live job by ID from DB (translating legacy non-English descriptions when AI is configured)."""
     from app.utils.db_helpers import ensure_job_record
 
     job = await ensure_job_record(db, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    await _translate_job_to_english_if_needed(db, job)
     return _serialize_job(job)
 
 
