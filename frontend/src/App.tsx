@@ -16,6 +16,7 @@ const ResumesPage = lazy(() => import('@/pages/app/ResumesPage'))
 const JobsPage = lazy(() => import('@/pages/app/JobsPage'))
 const JobDetailPage = lazy(() => import('@/pages/app/JobDetailPage'))
 const AgentPage = lazy(() => import('@/pages/app/AgentPage'))
+const DocumentsPage = lazy(() => import('@/pages/app/DocumentsPage'))
 const TrackerPage = lazy(() => import('@/pages/app/TrackerPage'))
 const SavedJobsPage = lazy(() => import('@/pages/app/SavedJobsPage'))
 const InterviewPage = lazy(() => import('@/pages/app/InterviewPage'))
@@ -50,6 +51,7 @@ export default function App() {
           <Route path="jobs" element={<JobsPage />} />
           <Route path="jobs/:id" element={<JobDetailPage />} />
           <Route path="agent" element={<AgentPage />} />
+          <Route path="documents" element={<DocumentsPage />} />
           <Route path="tracker" element={<TrackerPage />} />
           <Route path="saved" element={<SavedJobsPage />} />
           <Route path="interview" element={<InterviewPage />} />

@@ -544,7 +544,7 @@ async def generate_cover_letter(
         notif_type="task_complete",
         title=f"Cover Letter Saved: {job_title}",
         message=f"Generated a {req.tone} cover letter for {company}.",
-        action_url="/app/agent?tab=documents",
+        action_url="/app/documents",
     )
     await db.commit()
 
