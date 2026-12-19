@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 import bcrypt
@@ -88,3 +90,44 @@ def verify_token(token: str, expected_type: str = "access") -> Optional[str]:
     """Verify JWT token and return subject (user_id/email) if valid."""
     payload = verify_token_payload(token, expected_type=expected_type)
     return str(payload["sub"]) if payload else None
+
+
+def password_fingerprint(hashed_password: str) -> str:
+    """Short digest of the current password hash so reset tokens auto-invalidate after password change."""
+    return hashlib.sha256((hashed_password or "").encode("utf-8")).hexdigest()[:16]
+
+
+def verify_password_fingerprint(hashed_password: str, expected_fp: str) -> bool:
+    """Constant-time check of a reset token's password fingerprint claim."""
+    if not expected_fp:
+        return False
+    return hmac.compare_digest(password_fingerprint(hashed_password), str(expected_fp))
+
+
+def create_password_reset_token(
+    user_id: str,
+    email: str,
+    hashed_password: str,
+    expires_minutes: Optional[int] = None,
+) -> str:
+    """Create a short-lived, single-use signed JWT for password resets."""
+    ttl = expires_minutes if expires_minutes is not None else settings.PASSWORD_RESET_EXPIRE_MINUTES
+    expire = datetime.now(timezone.utc) + timedelta(minutes=max(5, ttl))
+    to_encode: dict[str, Any] = {
+        "exp": expire,
+        "sub": str(user_id),
+        "email": email,
+        "type": "password_reset",
+        "ph": password_fingerprint(hashed_password),
+    }
+    return jwt.encode(
+        to_encode, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM
+    )
+
+
+def verify_password_reset_token(token: str) -> Optional[dict[str, Any]]:
+    """Decode and validate a password reset JWT."""
+    payload = verify_token_payload(token, expected_type="password_reset")
+    if not payload or not payload.get("ph"):
+        return None
+    return payload

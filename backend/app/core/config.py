@@ -24,6 +24,14 @@ class Settings(BaseSettings):
     ADZUNA_COUNTRY: str = "us"
     REMOTIVE_API_URL: str = "https://remotive.com/api/remote-jobs"
     ARBEITNOW_API_URL: str = "https://www.arbeitnow.com/api/job-board-api"
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = ""
+    SMTP_FROM_NAME: str = "ApplyMate AI"
+    SMTP_USE_TLS: bool = True
+    PASSWORD_RESET_EXPIRE_MINUTES: int = 30
     FRONTEND_URL: str = "http://localhost:5173"
     ENVIRONMENT: str = "development"
 

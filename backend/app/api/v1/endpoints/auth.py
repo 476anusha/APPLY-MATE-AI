@@ -1,23 +1,29 @@
 """Auth endpoints — register, login, refresh, me, forgot/reset password."""
+import logging
 import uuid
 from typing import Any, Optional
+from urllib.parse import urlencode, urlparse
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, EmailStr
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import _get_or_restore_ephemeral_user, get_current_active_user
 from app.core.config import settings
 from app.core.security import (
     create_access_token,
+    create_password_reset_token,
     create_refresh_token,
     get_password_hash,
     verify_password,
+    verify_password_fingerprint,
+    verify_password_reset_token,
     verify_token_payload,
 )
 from app.database import get_db
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -84,14 +90,15 @@ async def register(req: RegisterRequest, db: AsyncSession = Depends(get_db)) -> 
     if len(req.password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters long")
 
-    result = await db.execute(select(User).where(User.email == req.email))
+    normalized_email = str(req.email).strip().lower()
+    result = await db.execute(select(User).where(func.lower(User.email) == normalized_email))
     if result.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Email already registered")
 
     user_id = str(uuid.uuid4())
     user = User(
         id=user_id,
-        email=req.email,
+        email=normalized_email,
         hashed_password=get_password_hash(req.password),
         full_name=req.full_name,
         is_active=True,
@@ -122,7 +129,8 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)) -> Any:
     """Authenticate with email + password and return JWT tokens."""
     from app.models.user import User
 
-    result = await db.execute(select(User).where(User.email == req.email))
+    normalized_email = str(req.email).strip().lower()
+    result = await db.execute(select(User).where(func.lower(User.email) == normalized_email))
     user = result.scalar_one_or_none()
     if not user or not verify_password(req.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Invalid email or password")
@@ -165,17 +173,120 @@ async def get_me(current_user=Depends(get_current_active_user)) -> Any:
     }
 
 
+def _resolve_frontend_base_url(request: Request) -> str:
+    """Safely derive the frontend base URL for password reset links."""
+    configured = (settings.FRONTEND_URL or "http://localhost:5173").strip().rstrip("/")
+    cfg_parsed = urlparse(configured)
+
+    origin = (request.headers.get("origin") or "").strip().rstrip("/")
+    if origin:
+        parsed = urlparse(origin)
+        host = (parsed.hostname or "").lower()
+        clean_origin = not parsed.username and not parsed.password and parsed.path in ("", "/") and not parsed.query and not parsed.fragment
+        is_configured_match = (
+            parsed.scheme == cfg_parsed.scheme
+            and parsed.netloc.lower() == cfg_parsed.netloc.lower()
+        )
+        is_vercel_app = (
+            parsed.scheme == "https"
+            and host.endswith(".vercel.app")
+            and host != "vercel.app"
+            and parsed.port is None
+        )
+        is_local = parsed.scheme == "http" and host in ("localhost", "127.0.0.1")
+        if clean_origin and (is_configured_match or is_vercel_app or is_local):
+            return origin
+
+    return configured
+
+
 @router.post("/forgot-password", response_model=MessageResponse)
-async def forgot_password(req: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)) -> Any:
-    """Initiate password reset (sends email in production)."""
+async def forgot_password(
+    req: ForgotPasswordRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """Send a single-use password reset link via Gmail/SMTP."""
+    from app.models.user import User
+    from app.utils.email import is_smtp_configured, send_password_reset_email
+
+    if not is_smtp_configured():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Email service is not configured yet. Please set SMTP_USER and SMTP_PASSWORD (Gmail App Password) in backend environment variables.",
+        )
+
+    normalized_email = str(req.email).strip().lower()
+    result = await db.execute(select(User).where(func.lower(User.email) == normalized_email))
+    user = result.scalar_one_or_none()
+
+    if user and user.is_active:
+        ttl = max(5, int(settings.PASSWORD_RESET_EXPIRE_MINUTES or 30))
+        token = create_password_reset_token(
+            user_id=str(user.id),
+            email=user.email,
+            hashed_password=user.hashed_password,
+            expires_minutes=ttl,
+        )
+        base_url = _resolve_frontend_base_url(request)
+        reset_url = f"{base_url}/auth/reset-password?{urlencode({'token': token})}"
+        try:
+            await send_password_reset_email(
+                to_email=user.email,
+                full_name=user.full_name,
+                reset_url=reset_url,
+                expires_minutes=ttl,
+            )
+        except Exception as exc:
+            logger.error("Failed to send password reset email to %s: %s", user.email, exc)
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Could not send reset email via Gmail SMTP. Verify SMTP_USER, SMTP_PASSWORD (Google App Password), and SMTP settings.",
+            )
+
     return MessageResponse(
-        message="If that email is registered, a password reset link has been sent."
+        message="If that email is registered, a password reset link has been sent to your inbox."
     )
 
 
 @router.post("/reset-password", response_model=MessageResponse)
 async def reset_password(req: ResetPasswordRequest, db: AsyncSession = Depends(get_db)) -> Any:
-    """Reset password using reset token."""
+    """Reset password using a valid, unused reset token from email."""
+    from app.models.user import User
+    from app.utils.db_helpers import create_notification
+
+    if not req.token or not req.token.strip():
+        raise HTTPException(status_code=400, detail="Reset token is missing. Please use the link from your email.")
     if len(req.new_password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
-    return MessageResponse(message="Password reset successfully. Please log in.")
+
+    payload = verify_password_reset_token(req.token.strip())
+    if not payload:
+        raise HTTPException(
+            status_code=400,
+            detail="This password reset link is invalid or has expired. Please request a new one.",
+        )
+
+    user_id = str(payload["sub"])
+    result = await db.execute(select(User).where(User.id == user_id))
+    user = result.scalar_one_or_none()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=400, detail="Invalid or expired password reset link.")
+
+    if not verify_password_fingerprint(user.hashed_password, str(payload.get("ph", ""))):
+        raise HTTPException(
+            status_code=400,
+            detail="This password reset link has already been used or is no longer valid. Please request a new one.",
+        )
+
+    user.hashed_password = get_password_hash(req.new_password)
+    await create_notification(
+        db,
+        user_id=str(user.id),
+        notif_type="security",
+        title="Password Updated",
+        message="Your ApplyMate AI account password was reset successfully.",
+        action_url="/app/settings",
+    )
+    await db.commit()
+    return MessageResponse(message="Password reset successfully. Please log in with your new password.")
