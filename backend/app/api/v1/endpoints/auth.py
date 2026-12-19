@@ -82,10 +82,15 @@ def _make_tokens(user_id: str, email: Optional[str] = None, full_name: Optional[
 # ── Endpoints ────────────────────────────────────────────────────────────────
 
 @router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
-async def register(req: RegisterRequest, db: AsyncSession = Depends(get_db)) -> Any:
-    """Register a new user and return JWT tokens."""
+async def register(
+    req: RegisterRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> Any:
+    """Register a new user, send welcome email if SMTP is configured, and return JWT tokens."""
     from app.models.user import User
     from app.models.user_profile import UserProfile
+    from app.utils.email import is_smtp_configured, send_welcome_email
 
     if len(req.password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters long")
@@ -120,6 +125,17 @@ async def register(req: RegisterRequest, db: AsyncSession = Depends(get_db)) -> 
         action_url="/app/resumes",
     )
     await db.commit()
+
+    if is_smtp_configured():
+        dashboard_url = f"{_resolve_frontend_base_url(request)}/app/dashboard"
+        try:
+            await send_welcome_email(
+                to_email=user.email,
+                full_name=user.full_name,
+                dashboard_url=dashboard_url,
+            )
+        except Exception as exc:
+            logger.warning("Failed to send welcome email to %s: %s", user.email, exc)
 
     return _make_tokens(str(user_id), email=user.email, full_name=user.full_name)
 
