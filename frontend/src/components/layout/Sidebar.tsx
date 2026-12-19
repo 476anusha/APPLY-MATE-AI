@@ -11,10 +11,10 @@ import {
   BarChart3,
   Bell,
   Settings,
-  Sparkles,
   X,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { BrandLogo } from '@/components/shared/BrandLogo'
 import { cn } from '@/lib/utils'
 import { notificationService } from '@/services/notification.service'
 import { subscriptionService } from '@/services/subscription.service'
@@ -76,19 +76,9 @@ export function Sidebar({ isOpen = false, onClose }: SidebarProps) {
         )}
       >
         {/* Logo */}
-        <div className="flex h-16 items-center justify-between px-6 border-b border-slate-800/60">
-          <NavLink to="/app/dashboard" className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-tr from-purple-600 to-indigo-500 shadow-md shadow-purple-500/25">
-              <Sparkles className="h-5 w-5 text-white" />
-            </div>
-            <div className="flex flex-col">
-              <span className="text-base font-bold tracking-tight bg-gradient-to-r from-white via-slate-100 to-purple-200 bg-clip-text text-transparent">
-                ApplyMate AI
-              </span>
-              <span className="text-[10px] font-medium text-slate-500 -mt-1 tracking-wider uppercase">
-                Career Co-pilot
-              </span>
-            </div>
+        <div className="flex h-16 items-center justify-between px-5 border-b border-slate-800/60">
+          <NavLink to="/app/dashboard" className="flex items-center">
+            <BrandLogo size="md" showTagline />
           </NavLink>
 
           {onClose && (

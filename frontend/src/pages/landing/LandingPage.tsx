@@ -20,6 +20,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
+import { BrandLogo } from '@/components/shared/BrandLogo'
 import { useTheme } from '@/hooks/useTheme'
 
 const features = [
@@ -165,13 +166,8 @@ export default function LandingPage() {
       {/* Sticky Navbar */}
       <header className="sticky top-0 z-50 w-full border-b border-slate-800/70 bg-slate-950/80 backdrop-blur-xl">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-6 lg:px-8">
-          <Link to="/" className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-tr from-purple-600 to-indigo-500 shadow-md shadow-purple-500/30">
-              <Sparkles className="h-5 w-5 text-white" />
-            </div>
-            <span className="text-lg font-bold tracking-tight bg-gradient-to-r from-white via-slate-100 to-purple-200 bg-clip-text text-transparent">
-              ApplyMate AI
-            </span>
+          <Link to="/" className="flex items-center">
+            <BrandLogo size="md" showTagline={false} />
           </Link>
 
           <nav className="hidden md:flex items-center gap-8 text-sm font-medium text-slate-400">
@@ -515,12 +511,7 @@ export default function LandingPage() {
       <footer className="border-t border-slate-800/80 bg-slate-950 py-12">
         <div className="mx-auto max-w-7xl px-6 lg:px-8">
           <div className="flex flex-col md:flex-row items-center justify-between gap-6">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-purple-600">
-                <Sparkles className="h-4 w-4 text-white" />
-              </div>
-              <span className="text-base font-bold text-white">ApplyMate AI</span>
-            </div>
+            <BrandLogo size="sm" showTagline={false} />
 
             <p className="text-xs text-slate-500 text-center md:text-left">
               &copy; {new Date().getFullYear()} ApplyMate AI. All rights reserved.

@@ -1,5 +1,6 @@
 import { Outlet, Link } from 'react-router-dom'
 import { Sparkles, CheckCircle2 } from 'lucide-react'
+import { BrandLogo } from '@/components/shared/BrandLogo'
 
 const features = [
   'AI-powered resume optimization and ATS scoring',
@@ -19,16 +20,8 @@ export function AuthLayout() {
         <div className="absolute -bottom-32 -right-32 h-96 w-96 rounded-full bg-indigo-600/15 blur-3xl" />
 
         <div className="relative z-10">
-          <Link to="/" className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-tr from-purple-600 to-indigo-500 shadow-lg shadow-purple-500/30">
-              <Sparkles className="h-5 w-5 text-white" />
-            </div>
-            <div>
-              <span className="text-xl font-bold tracking-tight bg-gradient-to-r from-white via-slate-100 to-purple-200 bg-clip-text text-transparent">
-                ApplyMate AI
-              </span>
-              <p className="text-xs text-slate-400 font-medium">Your Autonomous Career Co-pilot</p>
-            </div>
+          <Link to="/" className="inline-flex items-center">
+            <BrandLogo size="lg" showTagline />
           </Link>
         </div>
 
@@ -66,11 +59,10 @@ export function AuthLayout() {
       <div className="flex flex-1 flex-col justify-center items-center p-6 md:p-12 lg:w-1/2">
         <div className="w-full max-w-md">
           {/* Mobile Logo */}
-          <div className="lg:hidden flex items-center justify-center gap-2.5 mb-8">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-tr from-purple-600 to-indigo-500">
-              <Sparkles className="h-5 w-5 text-white" />
-            </div>
-            <span className="text-lg font-bold text-white">ApplyMate AI</span>
+          <div className="lg:hidden flex items-center justify-center mb-8">
+            <Link to="/">
+              <BrandLogo size="md" showTagline={false} />
+            </Link>
           </div>
 
           <Outlet />
